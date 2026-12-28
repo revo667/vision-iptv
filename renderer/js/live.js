@@ -56,9 +56,11 @@ const Live = {
         </div>
       </div>`;
 
-    // Android: önizleme yok; kanala odaklanınca yayın akışı görünür, seçince tam ekran oynatıcı açılır
-    this.native = NativePlayer.available;
-    if (this.native) $('.live', view).classList.add('native-live');
+    // Dokunmatik Android doğrudan oynatır. TV'de ikinci OK tam ekranı açar.
+    this.tv = !!window.native?.isTv;
+    this.touchNative = NativePlayer.available && !this.tv;
+    if (this.tv) document.addEventListener('visibilitychange', this.onVisibility);
+    if (this.touchNative) $('.live', view).classList.add('native-live');
     const video = $('#ls-video', view);
     video.volume = Settings.volume;
     video.muted = Settings.muted;
@@ -98,18 +100,19 @@ const Live = {
         FavPicker.open(ch, { onChange: () => this.refreshFavs() });
         return;
       }
-      if (this.native) {
+      if (this.touchNative) {
         this.select(ch, { play: false });
         this.openFull();
         return;
       }
-      this.select(ch);
+      if (this.tv && this.current?.id === ch.id) this.openFull();
+      else this.select(ch);
     });
     chList.addEventListener('dblclick', (e) => {
       const b = e.target.closest('[data-ch]');
-      if (b && !e.target.closest('[data-fav]')) this.openFull();
+      if (!this.tv && b && !e.target.closest('[data-fav]')) this.openFull();
     });
-    if (this.native) {
+    if (this.touchNative) {
       chList.addEventListener('focusin', debounce((e) => {
         const b = e.target.closest?.('[data-ch]');
         if (!b || !this.view) return;
@@ -128,11 +131,25 @@ const Live = {
 
     const last = Library.lastChannel();
     const firstList = Library.chLists().find((l) => l.items.length);
-    const startCat = params.cat || (last && last.cat) || (firstList ? `list:${firstList.id}` : cats[0]?.id || 'all');
-    await this.selectCategory(String(startCat));
-    if (last) {
-      $('#ls-last', view).innerHTML = `<button class="btn btn-primary btn-sm" data-ls="resume-last">${icon('play')}<span class="btn-label">${esc(last.name)} izlemeye devam et</span></button>`;
-      this.markActive(last.id, true);
+    const savedCat = this.cats.find((c) => String(c.id) === String(last?.cat));
+    const startCat = String(params.cat || savedCat?.id || (last ? 'all' : firstList ? `list:${firstList.id}` : cats[0]?.id || 'all'));
+    let loaded = await this.selectCategory(startCat);
+    const matchesLast = (c) => String(c.id) === String(last?.id);
+    // Kanal eski kategoriden veya favori listesinden taşınmış olabilir.
+    if (loaded && last && params.resume && startCat !== 'all' && !this.channels.some(matchesLast)) {
+      loaded = await this.selectCategory('all');
+    }
+    if (this.view !== view) return;
+    if (loaded && last && !this.current) {
+      const index = this.channels.findIndex(matchesLast);
+      if (params.resume && index >= 0 && !this.touchNative) {
+        this.ensureRow(index);
+        this.select(this.channels[index]);
+        if (this.tv) $('#ch-list .ch-item.active', view)?.focus({ preventScroll: true });
+      } else if (index >= 0) {
+        $('#ls-last', view).innerHTML = `<button class="btn btn-primary btn-sm" data-ls="resume-last">${icon('play')}<span class="btn-label">${esc(last.name)} izlemeye devam et</span></button>`;
+        this.markActive(last.id, true);
+      }
     }
 
     this.epgTimer = setInterval(() => this.renderNow(), 30000);
@@ -147,13 +164,23 @@ const Live = {
     Presence.set({ title: ch.name, state: cur ? cur.title : 'Canlı TV', image: ch.icon, start: this.watchSince.t });
   },
 
+  onVisibility() {
+    if (!Live.current || NativePlayer.session) return;
+    if (document.hidden) Live.engine?.stop();
+    else Live.playDebounced(Live.current);
+  },
+
   leave() {
+    document.removeEventListener('visibilitychange', this.onVisibility);
     if (!Player.isOpen) Presence.clear();
     clearInterval(this.epgTimer);
     this.engine?.stop();
     if (this.engine) Engines.all.delete(this.engine);
     this.engine = null;
     this.current = null;
+    this.ensureRow = null;
+    this.channels = [];
+    this.filtered = [];
     this.view?.classList.remove('no-scroll');
     this.view = null;
   },
@@ -249,6 +276,7 @@ const Live = {
       const first = this.cats.find((c) => c.fav);
       id = first ? first.id : 'all';
     }
+    const view = this.view;
     this.catId = id;
     this.renderCats();
     this.renderListActs();
@@ -256,16 +284,20 @@ const Live = {
     $('#cat-title', this.view).textContent = cat.name;
     const list = $('#ch-list', this.view);
     if (!keepScroll) list.innerHTML = '<div class="center-load" style="padding:40px 0"><div class="spinner"></div></div>';
+    let channels;
     try {
-      if (id.startsWith('list:')) this.channels = (Library.chList(id.slice(5))?.items || []).map(reg);
-      else if (id === 'all') this.channels = await Catalog.all('live');
-      else this.channels = await Catalog.items('live', id);
+      if (id.startsWith('list:')) channels = (Library.chList(id.slice(5))?.items || []).map(reg);
+      else if (id === 'all') channels = await Catalog.all('live');
+      else channels = await Catalog.items('live', id);
     } catch (e) {
+      if (this.catId !== id || this.view !== view) return;
       list.innerHTML = `<div class="empty" style="padding:40px 10px">${icon('alert')}<p>${esc(e.message)}</p></div>`;
       return;
     }
-    if (this.catId !== id || !this.view) return;
+    if (this.catId !== id || this.view !== view) return;
+    this.channels = channels;
     this.renderChannels(keepScroll);
+    return true;
   },
 
   renderChannels(keepScroll) {
@@ -305,8 +337,11 @@ const Live = {
     };
     list.appendChild(sentinel);
     const io = new IntersectionObserver((en) => { if (en[0].isIntersecting) more(); }, { root: list, rootMargin: '600px 0px' });
-    more();
     io.observe(sentinel);
+    this.ensureRow = (index) => {
+      while (i <= index && i < this.filtered.length) more();
+    };
+    this.ensureRow(0);
     if (keepScroll) list.scrollTop = scroll;
     if (keep) {
       // Aynı kanal listede kaldıysa ona, çıkarıldıysa aynı sıradaki kanala dön
@@ -323,16 +358,20 @@ const Live = {
 
   select(ch, { play = true, scroll = true } = {}) {
     if (!this.view) return;
+    if (this.tv && play) {
+      this.engine.stop();
+      $('.live-stage', this.view).scrollTop = 0;
+    }
     this.current = ch;
     this.markActive(ch.id, scroll);
-    Library.setLastChannel({ ...ch, cat: this.catId.startsWith('list:') || this.catId === 'all' ? this.catId : ch.cat });
-    if (this.native) this.paintNativeStage(ch);
+    if (play) Library.setLastChannel({ ...ch, cat: this.channels.includes(ch) ? this.catId : ch.cat });
+    if (this.touchNative) this.paintNativeStage(ch);
     else $('#ls-ph', this.view).hidden = true;
     $('#ls-error', this.view).hidden = true;
     $('#ls-name', this.view).textContent = ch.name;
     this.updateFavBtn();
     this.renderNow(true);
-    if (play && !this.native) this.playDebounced(ch);
+    if (play && !this.touchNative) this.playDebounced(ch);
   },
 
   // Android: önizleme alanında kanal kartı
@@ -351,14 +390,14 @@ const Live = {
   },
 
   playDebounced: debounce(function (ch) {
-    if (!Live.engine || Live.current !== ch) return;
+    if (!Live.engine || Live.current !== ch || Player.isOpen || NativePlayer.session || (Live.tv && document.hidden)) return;
     const api = App.api;
     const urls = { hls: api.outputFormat === 'm3u8' ? api.liveUrl(ch.id, 'm3u8') : null, ts: api.liveUrl(ch.id, 'ts') };
     Live.engine.load({ live: true, urls });
   }, 250),
 
   updateFavBtn() {
-    if (this.native && this.current && !$('#ls-ph', this.view).hidden) this.paintNativeStage(this.current);
+    if (this.touchNative && this.current && !$('#ls-ph', this.view).hidden) this.paintNativeStage(this.current);
     const b = $('#ls-fav', this.view);
     if (!b || !this.current) return;
     const on = Library.isChFav(this.current);
@@ -418,8 +457,8 @@ const Live = {
       case 'resume-last': {
         const last = Library.lastChannel();
         if (last) {
-          this.select(this.channels.find((c) => c.id === last.id) || reg(last), { play: !this.native });
-          if (this.native) this.openFull();
+          this.select(this.channels.find((c) => c.id === last.id) || reg(last), { play: !this.touchNative });
+          if (this.touchNative) this.openFull();
         }
         break;
       }
@@ -442,16 +481,21 @@ const Live = {
   },
 
   openFull() {
-    if (!this.current) return;
+    if (!this.current || NativePlayer.session) return;
     this.engine?.stop();
-    Player.playLive(this.current, this.filtered.length ? this.filtered : this.channels);
+    const list = this.filtered.some((c) => c.id === this.current.id) ? this.filtered : [this.current];
+    Player.playLive(this.current, list);
   },
 
   // Oynatıcı kapanınca önizlemeye geri dön
   onPlayerClosed(session) {
     if (!this.view || !session || session.kind !== 'live') return;
     const ch = session.item;
-    this.select(this.channels.find((c) => c.id === ch.id) || ch);
+    const index = this.channels.findIndex((c) => c.id === ch.id);
+    const visibleIndex = this.filtered.findIndex((c) => c.id === ch.id);
+    if (visibleIndex >= 0) this.ensureRow?.(visibleIndex);
+    this.select(this.channels[index] || ch);
+    if (this.tv) $('#ch-list .ch-item.active', this.view)?.focus({ preventScroll: true });
   },
 
   // Masaüstü klavye kısayolları (odak bir düğme / alandayken devreye girmez; TV'de kumanda gezinmesi yönetir)

@@ -124,7 +124,22 @@ class StreamEngine {
   playHls(url, fallback) {
     this.mode = 'hls';
     if (window.Hls && Hls.isSupported()) {
+      // WebView içinde her HLS isteğini (liste, anahtar ve parçalar) Android
+      // vekilinden geçir. Göreli yollar son IPTV adresine göre çözülmeli.
+      const tvLoader = window.native?.isTv ? class extends Hls.DefaultConfig.loader {
+        load(context, config, callbacks) {
+          const url = context.url;
+          super.load({ ...context, url: window.native.proxy(url) }, config, {
+            ...callbacks,
+            onSuccess(response, stats, _ctx, xhr) {
+              response.url = xhr?.getResponseHeader?.('X-Vision-Source') || url;
+              callbacks.onSuccess(response, stats, context, xhr);
+            },
+          });
+        }
+      } : null;
       const hls = new Hls({
+        ...(tvLoader && { loader: tvLoader }),
         enableWorker: true,
         lowLatencyMode: false,
         backBufferLength: 30,
@@ -172,7 +187,7 @@ class StreamEngine {
     this.mode = 'ts';
     if (!window.mpegts || !mpegts.getFeatureList().mseLivePlayback) return fallback('MPEG-TS desteklenmiyor.');
     const p = mpegts.createPlayer(
-      { type: 'mpegts', isLive: true, url },
+      { type: 'mpegts', isLive: true, url: window.native?.isTv ? window.native.proxy(url) : url },
       {
         enableWorker: true,
         lazyLoad: false,

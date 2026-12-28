@@ -561,7 +561,7 @@ svg.i { width: 22px; height: 22px; flex: none; }
 .live-screen video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
 .ls-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 16px; background: linear-gradient(180deg, rgba(0,0,0,0.55), transparent 30%, transparent 62%, rgba(0,0,0,0.7)); opacity: 0; transition: opacity 0.3s; pointer-events: none; }
 .ls-overlay > * { pointer-events: auto; }
-.live-screen:hover .ls-overlay { opacity: 1; }
+.live-screen:hover .ls-overlay, .tv .live-screen:focus-within .ls-overlay { opacity: 1; }
 .ls-top { display: flex; align-items: center; gap: 10px; }
 .ls-name { font-weight: 700; font-size: 15px; text-shadow: 0 2px 10px rgba(0,0,0,0.8); }
 .ls-bottom { display: flex; align-items: center; justify-content: space-between; }

@@ -128,7 +128,11 @@ const App = {
       const days = Math.ceil((exp * 1000 - Date.now()) / 86400000);
       if (days <= 7 && days >= 0) setTimeout(() => toast(`Aboneliğin ${days} gün içinde sona eriyor`, 5000), 1500);
     }
-    this.go('home');
+    if (Library.lastChannel() && (!NativePlayer.available || window.native.isTv)) {
+      this.go('live', { resume: true });
+    } else {
+      this.go('home');
+    }
   },
 
   async logout() {

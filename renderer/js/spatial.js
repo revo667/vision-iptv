@@ -95,6 +95,10 @@ const Spatial = {
     }
 
     if (e.key === 'Enter') {
+      if (e.repeat && ae.matches('.ch-item')) {
+        e.preventDefault();
+        return;
+      }
       // TV: kilitli metin kutusunda OK → düzenlemeye başla ve klavyeyi aç
       if (window.native?.editText && window.native.isText(ae) && ae.readOnly) {
         e.preventDefault();

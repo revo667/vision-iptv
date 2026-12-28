@@ -53,7 +53,11 @@ final class ApiProxy {
             if (code < 200 || (code >= 300 && code < 400) || code > 599) code = 502;
             String reason = res.message();
             if (reason == null || reason.isEmpty() || !reason.matches("[\\x20-\\x7e]+")) reason = code < 300 ? "OK" : "Error";
-            return new WebResourceResponse(mime, charset, code, reason, headers(null), in);
+            Map<String, String> responseHeaders = headers(null);
+            if (!target.equals(res.request().url().toString())) {
+                responseHeaders.put("X-Vision-Source", res.request().url().toString());
+            }
+            return new WebResourceResponse(mime, charset, code, reason, responseHeaders, in);
         } catch (Exception e) {
             if (res != null) res.close();
             String host = Uri.parse(target).getHost();
