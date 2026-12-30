@@ -58,17 +58,30 @@ const AccountStore = {
   },
   async putRaw(o) {
     const empty = !o.server && !o.vision;
-    if (window.native) return window.native.setAccount(empty ? null : o);
+    if (window.native) {
+      if (await window.native.setAccount(empty ? null : o) === false) throw new Error('Kullanıcı bilgileri kaydedilemedi.');
+      return;
+    }
     if (empty) localStorage.removeItem('vz:account'); else Store.write('account', o);
   },
   async load() {
-    const { vision, ...acc } = await this.raw();
+    const { vision, others, ...acc } = await this.raw();
     return acc.server ? acc : null;
   },
+  same(a, b) { return a.server === b.server && a.username === b.username; },
+  async forget(account) {
+    const raw = await this.raw();
+    if (this.same(raw, account)) throw new Error('Önce başka bir kullanıcıya geç.');
+    raw.others = (raw.others || []).filter((x) => !this.same(x, account));
+    await this.putRaw(raw);
+  },
   async save(acc, { remote = false } = {}) {
-    const { vision, ...old } = await this.raw();
+    const { vision, others = [], ...old } = await this.raw();
     const next = acc ? { profile: acc.profile || '', server: acc.server, username: acc.username, password: acc.password } : {};
-    await this.putRaw({ ...next, ...(vision ? { vision } : {}) });
+    // Yalnızca etkin abonelik Vision ile eşitlenir.
+    const saved = old.server ? [old, ...others] : others;
+    const remaining = acc ? saved.filter((a) => !this.same(a, next)) : [];
+    await this.putRaw({ ...next, ...(remaining.length ? { others: remaining } : {}), ...(vision ? { vision } : {}) });
     if (acc && !remote && ['profile', 'server', 'username', 'password'].some((k) => (old[k] || '') !== (next[k] || ''))) Sync.touchAccount();
   },
   async vision() { return (await this.raw()).vision || null; },
@@ -205,14 +218,18 @@ const Library = {
   // ---- Son izlenenler (bitenler dahil son açılan içerikler) ----
   addRecent(item) {
     const all = Store.get(this.k('recents'), {});
-    all[this.favKey(item)] = { type: item.type, id: item.id, name: item.name, icon: item.icon || '', ext: item.ext, rating: item.rating, year: item.year, num: item.num, cat: item.cat, t: Sync.now() };
-    const old = Object.keys(all).sort((a, b) => all[b].t - all[a].t).slice(30);
-    for (const k of old) delete all[k];
+    all[this.favKey(item)] = { type: item.type, id: item.id, name: item.name, icon: item.icon || '', ext: item.ext, rating: item.rating, year: item.year, num: item.num, cat: item.cat, asSeries: item.asSeries, t: Sync.now() };
+    const counts = Object.create(null);
+    for (const k of Object.keys(all).sort((a, b) => all[b].t - all[a].t)) {
+      const kind = all[k].asSeries ? 'series' : all[k].type;
+      counts[kind] = (counts[kind] || 0) + 1;
+      if (counts[kind] > 30) delete all[k];
+    }
     Store.set(this.k('recents'), all);
     document.dispatchEvent(new CustomEvent('library-change'));
   },
   recentList() {
-    return Object.values(Store.get(this.k('recents'), {})).sort((a, b) => b.t - a.t).slice(0, 30);
+    return Object.values(Store.get(this.k('recents'), {})).sort((a, b) => b.t - a.t);
   },
 
   // ---- Canlı TV ----

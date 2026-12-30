@@ -2,25 +2,41 @@
 
 const TYPE_LABEL = { movie: 'Film', series: 'Dizi', live: 'Canlı' };
 
+const AIR_DAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+const DAY_NAMES = AIR_DAYS.map(normText).concat(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']);
+
+function airDay(item, category) {
+  for (const source of [item.airDay, category]) {
+    const words = normText(source).split(/[^a-z]+/);
+    const index = DAY_NAMES.findIndex((day) => words.includes(day));
+    if (index >= 0) return index % 7;
+  }
+  const name = normText(item.name).replace(/[^a-z0-9]+/g, ' ');
+  return /\b(evlilik guzeldir|alti ustu istanbul|uzak sehir)\b/.test(name) ? 0 : -1;
+}
+
 const Views = {
   async home(view) {
-    view.innerHTML = `<section class="hero skeleton" id="hero"><div class="hero-media"></div></section><div class="rows" id="rows"></div>`;
+    view.innerHTML = `<div id="home-recent"></div><section class="hero skeleton" id="hero"><div class="hero-media"></div></section><div class="rows" id="rows"></div>`;
     const rows = $('#rows', view);
 
     const libRows = () => [
       { title: 'İzlemeye Devam Et', kind: 'continue', load: async () => Library.continueList() },
-      { title: 'Son İzlenenler', kind: 'recent', load: () => Views.recents() },
       { title: 'Listem', load: async () => Library.favList().filter((x) => x.type !== 'live').map(reg), more: () => App.go('mylist') },
     ];
     const libAnchor = h('<div class="lib-rows"></div>');
     rows.appendChild(libAnchor);
-    libRows().forEach((o) => createRow(libAnchor, o));
     Views.refreshLibraryRows = () => {
+      const top = $('#home-recent', view);
+      if (!top) return;
+      top.innerHTML = '';
+      if (Library.recentList().length) createRow(top, { title: 'Son İzlenenler', kind: 'recent', load: () => Views.recents() });
       if (!libAnchor.isConnected) return;
       libAnchor.innerHTML = '';
       libRows().forEach((o) => createRow(libAnchor, o));
     };
 
+    Views.refreshLibraryRows();
     const [vc, sc, lc] = await Promise.all([
       Catalog.visibleCategories('movie'),
       Catalog.visibleCategories('series'),
@@ -49,14 +65,53 @@ const Views = {
   },
 
   // Yetişkin içerikler gizliyse son izlenenlerde de görünmesin
-  async recents() {
-    const list = Library.recentList();
-    if (!Settings.hideAdult) return list.map(reg);
-    const adult = {};
-    for (const type of new Set(list.map((x) => x.type))) {
-      adult[type] = new Set((await Catalog.categories(type)).filter((c) => c.adult).map((c) => c.id));
+  async recents(page) {
+    const api = App.api;
+    const list = Library.recentList().filter((x) => !page || (page === 'live') === (x.type === 'live'));
+    const blocked = new Set();
+    await Promise.all([...new Set(list.map((x) => x.type))].map(async (type) => {
+      for (const c of await Catalog.categories(type)) {
+        if (Settings.hideAdult && c.adult) blocked.add(`${type}:${c.id}`);
+      }
+    }));
+    if (App.api !== api) return [];
+    return list.filter((x) => {
+      if (Settings.hideAdult && (blocked.has(`${x.type}:${x.cat}`) || ADULT_RE.test(x.name))) return false;
+      const kind = Catalog.kindOf(x.type, x.cat);
+      return kind !== 'hidden' && (!page || kind === page);
+    }).slice(0, page ? 10 : 30).map((x) => reg({ ...x, ...getItem(x.type, x.id) }));
+  },
+
+  async collection(type, key) {
+    if (key === 'recent') return Views.recents(type);
+    const cats = await Catalog.pageCategories(type);
+    const names = new Map(cats.map((c) => [`${c.type}:${c.id}`, c.name]));
+    const sources = type === 'movie' ? ['movie'] : ['series', ...(cats.some((c) => c.type === 'movie') ? ['movie'] : [])];
+    const lists = await Promise.all(sources.map((source) => Catalog.all(source)));
+    const days = Store.get(Library.k('airDays'), {});
+    const seen = new Set();
+    const items = lists.flat().filter((x) => {
+      const id = `${x.type}:${x.id}`;
+      if (seen.has(id) || (x.asSeries ? 'series' : x.type) !== type || (Settings.hideAdult && ADULT_RE.test(x.name))) return false;
+      seen.add(id);
+      return key === 'latest' || (days[id] ?? airDay(x, names.get(`${x.type}:${x.cat}`))) === Number(key);
+    });
+    items.sort((a, b) => b.added - a.added || b.id - a.id);
+    return key === 'latest' ? items.slice(0, 50) : items;
+  },
+
+  shortcuts(view, type, active) {
+    const entries = [['recent', 'Son İzlenenler'], ['latest', 'Son Eklenenler']];
+    if (type === 'series') AIR_DAYS.forEach((day, i) => entries.push([String(i), day]));
+    view.classList.add('catalog-view');
+    const menu = h('<nav class="catalog-menu glass-col" aria-label="Hızlı erişim"></nav>');
+    for (const [key, name] of entries) {
+      const button = h(`<button class="cat-item ${active === key ? 'active' : ''}"><span>${name}</span></button>`);
+      button.onclick = () => App.go('category', { type, name, collection: key });
+      menu.appendChild(button);
     }
-    return list.filter((x) => !adult[x.type].has(String(x.cat)) && !ADULT_RE.test(x.name)).map(reg);
+    view.prepend(menu);
+    menu.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   },
 
   async catalogPage(view, type) {
@@ -69,6 +124,7 @@ const Views = {
           <label class="select">${icon('chevDown')}<select id="cat-select"><option value="">Tüm kategoriler</option></select></label>
         </div>
       </div>`;
+    Views.shortcuts(view, type);
     const cats = await Catalog.pageCategories(type);
     if (!view.isConnected) return;
     const sel = $('#cat-select', view);
@@ -93,7 +149,7 @@ const Views = {
   movies(view) { return Views.catalogPage(view, 'movie'); },
   series(view) { return Views.catalogPage(view, 'series'); },
 
-  async category(view, { type, id, name, from }) {
+  async category(view, { type, id, name, from, collection }) {
     const back = from || type;
     view.innerHTML = `
       <div class="page-top">
@@ -114,10 +170,12 @@ const Views = {
         </div>
         <div id="grid-wrap"><div class="center-load"><div class="spinner"></div></div></div>
       </div>`;
+    if (back !== 'live') Views.shortcuts(view, back, collection);
+    if (collection === 'recent') $('#sort', view).closest('label').hidden = true;
     $('#back', view).onclick = () => App.go(back === 'movie' ? 'movies' : back === 'series' ? 'series' : 'live');
     let items;
     try {
-      items = await Catalog.items(type, id);
+      items = collection ? await Views.collection(type, collection) : await Catalog.items(type, id);
     } catch (e) {
       $('#grid-wrap', view).innerHTML = emptyHtml('alert', 'Yüklenemedi', e.message);
       return;
@@ -131,6 +189,11 @@ const Views = {
       if (s === 'az') list.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
       if (s === 'rating') list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
       $('#count', view).textContent = `${list.length} içerik`;
+      if (collection && !items.length) {
+        const hint = collection === 'recent' ? 'İzlediğin son 10 içerik burada görünür.' : collection === 'latest' ? 'Katalogda içerik bulunamadı.' : 'Bu gün için yayın bilgisi bulunan dizi yok.';
+        $('#grid-wrap', view).innerHTML = emptyHtml('tv', name, hint);
+        return;
+      }
       renderGrid($('#grid-wrap', view), list, type === 'live' ? 'channel' : 'poster');
     };
     $('#filter', view).addEventListener('input', debounce(render, 200));

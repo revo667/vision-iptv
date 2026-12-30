@@ -107,6 +107,7 @@ public class PlayerActivity extends Activity {
 
         // TV: önizlemede çalan yayını olduğu gibi devral (yeniden yükleme yok)
         tv = MainActivity.detectTv(this);
+        fitPhoneControls(getResources().getConfiguration());
         JSONObject first = isLive() ? channels.optJSONObject(index) : null;
         if (tv && first != null) player = LivePlayer.take(first.optString("id"));
         else LivePlayer.release();
@@ -144,6 +145,36 @@ public class PlayerActivity extends Activity {
         view.showController(); // başlık ve kontroller birlikte görünüp birlikte gizlensin
         h.postDelayed(autoHide, 5000);
         view.requestFocus();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (view == null) return;
+        hideSystemBars();
+        fitPhoneControls(config);
+        view.requestLayout();
+    }
+
+    private void fitPhoneControls(android.content.res.Configuration config) {
+        if (tv) return;
+        boolean compact = config.screenWidthDp < 680;
+        float density = getResources().getDisplayMetrics().density;
+        int pad = Math.round((compact ? 8 : 16) * density);
+        topBar.setPadding(pad, pad, pad, pad);
+        for (TextView button : new TextView[]{btnChannels, btnCast, btnExternal}) {
+            if (button.getContentDescription() == null) button.setContentDescription(button.getText());
+            button.setPadding(pad, 0, pad, 0);
+            button.setMinWidth(Math.round(44 * density));
+        }
+        btnChannels.setText(compact ? "☰" : btnChannels.getContentDescription());
+        btnCast.setText(compact ? "TV" : btnCast.getContentDescription());
+        btnExternal.setText(compact ? "↗" : btnExternal.getContentDescription());
+        liveBadge.setText(compact ? "●" : "● CANLI");
+        for (View panel : new View[]{channelPanel, nextCard}) {
+            panel.getLayoutParams().width = Math.round(Math.min(380, Math.max(1, config.screenWidthDp - 36)) * density);
+            panel.requestLayout();
+        }
     }
 
     private void bindViews() {

@@ -28,6 +28,7 @@ const App = {
     });
     document.addEventListener('library-change', debounce(() => {
       if (this.route?.name === 'home' && !Player.isOpen) Views.refreshLibraryRows?.();
+      if (this.route?.name === 'live' && Live.catId === 'recent') Live.selectCategory('recent', true);
     }, 400));
     $('#modal').addEventListener('click', (e) => {
       if (e.target.closest('[data-act="close-modal"]')) Detail.close();
@@ -105,6 +106,7 @@ const App = {
   },
 
   async login(acc, { silent = false } = {}) {
+    const attempt = this.loginAttempt = {};
     const btn = $('#login-submit');
     const err = $('#login-error');
     err.hidden = true;
@@ -112,19 +114,36 @@ const App = {
     const api = new Xtream(acc);
     try {
       const info = await api.authenticate();
-      this.profile = (acc.profile || '').trim() || 'Profilim';
-      await AccountStore.save({ profile: this.profile, server: api.server, username: api.username, password: api.password });
+      if (attempt !== this.loginAttempt) return;
+      const profile = (acc.profile || '').trim() || 'Profilim';
+      await AccountStore.save({ profile, server: api.server, username: api.username, password: api.password });
+      this.profile = profile;
+      this.fillLogin({ ...acc, profile });
       this.changing = false;
+      clearTimeout(Library.recentTimer);
+      Items.clear();
+      this.history = [];
+      this.prevRoute = null;
       this.api = api;
       Library.setScope(api.id);
       Catalog.reset();
       this.enterApp(info);
     } catch (e) {
+      if (attempt !== this.loginAttempt) return;
       err.textContent = e.message || 'Giriş yapılamadı.';
       err.hidden = false;
+      if (!this.api) {
+        const { others = [] } = await AccountStore.raw();
+        $$('.saved-login').forEach((el) => el.remove());
+        for (const other of others) {
+          const button = h(`<button type="button" class="login-link saved-login">${esc(other.profile || other.username)} ile giriş yap</button>`);
+          button.onclick = () => { this.fillLogin(other); this.login(other); };
+          $('#login-links').appendChild(button);
+        }
+      }
       if (!silent) $('#login-form')?.animate?.([{ transform: 'translateX(0)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(0)' }], 300);
     } finally {
-      btn.classList.remove('loading');
+      if (attempt === this.loginAttempt) btn.classList.remove('loading');
     }
   },
 
@@ -157,6 +176,8 @@ const App = {
     this.route = null;
     $('#view').innerHTML = '';
     $('#account-menu').hidden = true;
+    $('#account-menu').replaceChildren();
+    $('.profile-chip').classList.remove('open');
   },
 
   /* ---------- Vision hesabı ve eşitleme ---------- */
@@ -211,8 +232,8 @@ const App = {
     await Sync.flush();
     if (Sync.pending) await new Promise((r) => setTimeout(r, 1500));
     const text = Sync.pending
-      ? 'Sunucuya ulaşılamadığı için bazı değişikliklerin henüz gönderilmedi. Çıkarsan bunlar kaybolur.'
-      : 'Listelerin ve abonelik bilgilerin bu cihazdan silinir, hesabında kalır.';
+      ? 'Çıkarsan bu cihazdaki tüm IPTV girişleri ve sunucuya gönderilemeyen değişiklikler silinir.'
+      : 'Tüm kayıtlı IPTV girişleri bu cihazdan silinir. Etkin abonelik ve listelerin Vision hesabında kalır.';
     if (!(await Dialog.confirm({ title: 'Vision hesabından çıkılsın mı?', text, ok: 'Çıkış yap', danger: true }))) return;
     this.leaveApp();
     await Sync.signOut();
@@ -224,15 +245,13 @@ const App = {
 
   async logout() {
     if (Sync.session) return this.visionLogout();
-    Player.close();
-    Presence.clear();
-    if (this.route?.name === 'live') Live.leave();
+    if ((await AccountStore.raw()).others?.length && !await Dialog.confirm({
+      title: 'Çıkış yapılsın mı?', text: 'Bu cihazdaki tüm kayıtlı IPTV girişleri kaldırılır.', ok: 'Çıkış yap', danger: true,
+    })) return;
+    this.leaveApp();
     await AccountStore.save(null);
     this.api = null;
-    this.route = null;
-    $('#view').innerHTML = '';
-    $('#login-form').password.value = '';
-    $('#account-menu').hidden = true;
+    this.fillLogin({ profile: '' });
     this.showLogin();
   },
 
@@ -282,6 +301,8 @@ const App = {
           ${s.timezone ? `<div>Saat dilimi <b>${esc(s.timezone)}</b></div>` : ''}
         </div>
       </div>
+      <div id="saved-users"></div>
+      <button class="menu-item" data-act="add-user">${icon('plus')}Kullanıcı ekle</button>
       ${VisionUI.menuHtml()}
       <button class="menu-item" data-act="toggle-adult">${icon('shield')}Yetişkin içerikleri gizle<span class="switch ${Settings.hideAdult ? 'on' : ''}"></span></button>
       ${window.native?.isElectron ? `<button class="menu-item" data-act="toggle-discord">${icon('discord')}Discord'da ne izlediğimi göster<span class="switch ${Settings.discord ? 'on' : ''}"></span></button>` : ''}
@@ -289,6 +310,49 @@ const App = {
       <button class="menu-item" data-act="refresh">${icon('refresh')}Kataloğu yenile</button>
       ${Updates.supported ? `<button class="menu-item" data-act="check-update">${icon('external')}Güncellemeleri denetle<small class="menu-meta">v${esc(Updates.version)}</small></button>` : ''}
       <button class="menu-item" data-act="logout">${icon('logout')}Çıkış yap</button>`;
+    this.renderUsers($('#saved-users'));
+  },
+
+  async renderUsers(box) {
+    const { others = [] } = await AccountStore.raw();
+    if (!box.isConnected) return;
+    if (Sync.session) box.innerHTML = '<div class="user-note">Etkin IPTV kullanıcısı Vision cihazlarında da değişir.</div>';
+    for (const account of others) {
+      const name = account.profile || 'Profilim';
+      const row = h(`<div class="saved-user">
+        <button class="menu-item user-switch"><span>${esc(name)}<small>${esc(account.username)} · ${esc(account.server.replace(/^https?:\/\//, ''))}</small></span></button>
+        <button class="user-delete" aria-label="${esc(name)} kullanıcısını sil">Sil</button>
+      </div>`);
+      $('.user-switch', row).onclick = () => this.changeUser(account);
+      $('.user-delete', row).onclick = async () => {
+        if (!await Dialog.confirm({ title: `“${name}” silinsin mi?`, text: 'Bu cihazdaki kayıtlı giriş bilgileri kaldırılır. İzleme geçmişi korunur.', ok: 'Sil', danger: true })) return;
+        try {
+          await AccountStore.forget(account);
+          this.renderAccountMenu();
+        } catch (e) { toast(e.message); }
+      };
+      box.appendChild(row);
+    }
+  },
+
+  changeUser(account) {
+    this.leaveApp();
+    this.changing = true;
+    this.fillLogin(account || { profile: '' });
+    $('#login-error').hidden = true;
+    $('#login-form').password.type = 'password';
+    $('#login-form').username.classList.add('masked');
+    $('[data-act="toggle-user"]').innerHTML = icon('eye');
+    $('[data-act="toggle-pass"]').innerHTML = icon('eye');
+    this.showLogin(!!account);
+    if (account) this.login(account, { silent: true });
+  },
+
+  cancelChange() {
+    this.loginAttempt = null;
+    this.changing = false;
+    this.fillLogin({ profile: this.profile, server: this.api.server, username: this.api.username, password: this.api.password });
+    this.enterApp(this.api.info);
   },
 
   /* ---------- Gezinme ---------- */
@@ -319,8 +383,14 @@ const App = {
       if (act === 'vision-pair') { menu.hidden = true; VisionUI.pairDevice(); }
       if (act === 'vision-devices') { menu.hidden = true; VisionUI.devices(); }
       if (act === 'vision-password') { this.leaveApp(); VisionUI.show('change', { cancel: back }); }
-      if (act === 'change-iptv') { this.leaveApp(); this.changing = true; this.showLogin(); }
-      if (act === 'cancel-iptv') { this.changing = false; back(); }
+      if (act === 'change-iptv') {
+        this.fillLogin({ profile: this.profile, server: this.api.server, username: this.api.username, password: this.api.password });
+        this.leaveApp();
+        this.changing = true;
+        this.showLogin();
+      }
+      if (act === 'add-user') this.changeUser();
+      if (act === 'cancel-iptv') this.cancelChange();
       if (act === 'check-update') { menu.hidden = true; Updates.check(); }
       if (act === 'refresh') {
         this.api?.clearCache();
@@ -420,6 +490,7 @@ const App = {
     if ($$('.row-menu-list').some((l) => !l.hidden)) { closeRowMenus(); return true; }
     if (!$('#modal').hidden) { Detail.close(); return true; }
     if (Player.isOpen) { Player.close(); return true; }
+    if (!$('#login').hidden && this.changing) { this.cancelChange(); return true; }
     if (!$('#login').hidden) return false;
     const input = $('#search-input');
     if (this.route?.name === 'search' || $('#search').classList.contains('open')) {

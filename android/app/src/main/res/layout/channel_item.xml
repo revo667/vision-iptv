@@ -16,7 +16,7 @@
         android:layout_height="wrap_content"
         android:gravity="end"
         android:textColor="@color/text2"
-        android:textSize="13sp" />
+        android:textSize="14sp" />
 
     <TextView
         android:id="@+id/name"
@@ -27,5 +27,5 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="#FFFFFF"
-        android:textSize="15sp" />
+        android:textSize="17sp" />
 </LinearLayout>

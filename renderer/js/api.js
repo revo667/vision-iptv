@@ -193,7 +193,8 @@ function normSeries(s) {
     genre: s.genre || '',
     rating: parseFloat(s.rating) || (parseFloat(s.rating_5based) || 0) * 2,
     year: extractYear(s.releaseDate, s.release_date, s.name),
-    added: +s.last_modified || 0,
+    added: +s.added || +s.last_modified || 0,
+    airDay: s.air_day || s.broadcast_day || s.day_of_week || '',
     cat: s.category_id,
   };
 }

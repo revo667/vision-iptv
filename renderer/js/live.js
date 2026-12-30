@@ -83,7 +83,10 @@ const Live = {
     $('#cat-list', view).addEventListener('click', (e) => {
       if (e.target.closest('[data-act="new-list"]')) { this.newList(); return; }
       const b = e.target.closest('[data-cat]');
-      if (b) this.selectCategory(b.dataset.cat);
+      if (b) {
+        $('#ch-filter', view).value = '';
+        this.selectCategory(b.dataset.cat);
+      }
     });
     $('#list-acts', view).addEventListener('click', (e) => {
       const a = e.target.closest('[data-la]')?.dataset.la;
@@ -189,7 +192,7 @@ const Live = {
   // Favori listeleri + "Tüm kanallar" + sağlayıcının kategorileri
   buildCats() {
     const lists = Library.chLists().map((l) => ({ id: `list:${l.id}`, listId: l.id, name: l.name, fav: true, count: l.items.length }));
-    this.cats = [...lists, { id: 'all', name: 'Tüm kanallar' }, ...(this.liveCats || [])];
+    this.cats = [{ id: 'recent', name: 'Son İzlenenler' }, ...lists, { id: 'all', name: 'Tüm kanallar' }, ...(this.liveCats || [])];
   },
 
   renderCats() {
@@ -197,11 +200,12 @@ const Live = {
     const item = (c) => `<button class="cat-item ${c.fav ? 'fav' : ''} ${c.id === this.catId ? 'active' : ''}" data-cat="${esc(c.id)}">
         <span>${c.fav ? icon('star') + ' ' : ''}${esc(c.name)}</span>${c.fav ? `<small>${c.count}</small>` : ''}</button>`;
     const lists = this.cats.filter((c) => c.fav);
-    const rest = this.cats.filter((c) => !c.fav && (!q || c.id === 'all' || normText(c.name).includes(q)));
+    const rest = this.cats.filter((c) => c.id !== 'recent' && !c.fav && (!q || c.id === 'all' || normText(c.name).includes(q)));
     // Yeniden çizimde kumanda odağı kaybolmasın
     const ae = document.activeElement;
     const keep = ae && ae.closest?.('#cat-list') ? (ae.dataset.cat ? `[data-cat="${CSS.escape(ae.dataset.cat)}"]` : ae.dataset.act ? `[data-act="${ae.dataset.act}"]` : null) : null;
     $('#cat-list', this.view).innerHTML = `
+      ${item(this.cats[0])}
       <div class="cat-group">Favori listelerim</div>
       ${lists.map(item).join('')}
       <button class="cat-item new-list" data-act="new-list"><span>${icon('plus')} Yeni liste oluştur</span></button>
@@ -287,7 +291,8 @@ const Live = {
     if (!keepScroll) list.innerHTML = '<div class="center-load" style="padding:40px 0"><div class="spinner"></div></div>';
     let channels;
     try {
-      if (id.startsWith('list:')) channels = (Library.chList(id.slice(5))?.items || []).map(reg);
+      if (id === 'recent') channels = await Views.recents('live');
+      else if (id.startsWith('list:')) channels = (Library.chList(id.slice(5))?.items || []).map(reg);
       else if (id === 'all') channels = await Catalog.all('live');
       else channels = await Catalog.items('live', id);
     } catch (e) {

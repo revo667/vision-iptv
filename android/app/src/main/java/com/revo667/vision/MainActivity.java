@@ -200,6 +200,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (!isTv && web != null) {
+            web.getRootView().requestApplyInsets();
+            web.requestLayout();
+            web.postInvalidateOnAnimation();
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         web.onResume();

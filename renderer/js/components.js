@@ -40,6 +40,7 @@ const Catalog = {
     const api = App.api;
     const fn = { movie: 'vodCategories', series: 'seriesCategories', live: 'liveCategories' }[type];
     const list = await api[fn]().catch(() => []);
+    if (api !== App.api) return [];
     this.cats[type] = list.map((c) => {
       const name = String(c.category_name || '').trim();
       return { id: String(c.category_id), name, type, adult: ADULT_RE.test(name), seriesLike: type === 'movie' && SERIES_CAT_RE.test(normText(name)) };
@@ -73,6 +74,7 @@ const Catalog = {
   async items(type, catId) {
     const api = App.api;
     const list = type === 'movie' ? await api.vodStreams(catId) : type === 'series' ? await api.seriesList(catId) : await api.liveStreams(catId);
+    if (api !== App.api) return [];
     if (type === 'movie' && catId !== undefined) {
       // İçeriğin yarısından fazlası bölüm gibi görünüyorsa bu kategori aslında dizi
       if (list.length >= 3) {
@@ -91,7 +93,10 @@ const Catalog = {
     const cats = await this.categories(type);
     const blocked = new Set(cats.filter((c) => (Settings.hideAdult && c.adult) || this.kindOf(type, c.id) === 'hidden').map((c) => c.id));
     const out = list.filter((x) => !blocked.has(String(x.cat)));
-    if (type === 'movie') out.forEach((x) => { x.asSeries = this.kindOf('movie', x.cat) === 'series'; });
+    if (type === 'movie') {
+      const series = new Set(cats.filter((c) => this.kindOf(type, c.id) === 'series').map((c) => c.id));
+      out.forEach((x) => { x.asSeries = series.has(String(x.cat)); });
+    }
     return out;
   },
 
@@ -416,6 +421,23 @@ const Detail = {
 
   bindCommon(item) {
     const dlg = $('#modal-dialog');
+    if (item.type === 'series' || item.asSeries) {
+      const storageKey = Library.k('airDays');
+      const id = Library.favKey(item);
+      const label = h(`<label class="select day-picker">Yayın günü
+        <select><option value="">Otomatik</option>${AIR_DAYS.map((day, i) => `<option value="${i}">${day}</option>`).join('')}</select>
+      </label>`);
+      const select = $('select', label);
+      select.value = Store.get(storageKey, {})[id] ?? '';
+      select.onchange = () => {
+        const days = Store.get(storageKey, {});
+        if (select.value === '') delete days[id];
+        else days[id] = Number(select.value);
+        Store.set(storageKey, days);
+        toast('Yayın günü güncellendi');
+      };
+      $('.md-side', dlg).prepend(label);
+    }
     $('[data-md=fav]', dlg)?.addEventListener('click', (e) => {
       const on = Library.toggleFav(item);
       const b = e.currentTarget;

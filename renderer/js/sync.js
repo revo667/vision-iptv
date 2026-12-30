@@ -196,7 +196,7 @@ const Sync = {
     this.meta = {};
     this.orphans = {};
     this.state = { offset: this.state.offset || 0 };
-    for (const k of Store.keys()) if (Records.kind(k) || k.startsWith('sync:') || k.endsWith(':catAuto')) Store.remove(k);
+    for (const k of Store.keys()) if (Records.kind(k) || k.startsWith('sync:') || k.endsWith(':catAuto') || k.endsWith(':airDays')) Store.remove(k);
     await AccountStore.saveVision(null);
     await AccountStore.save(null);
     if (token) await Vision.post('/v1/logout', { token }).catch(() => {});
