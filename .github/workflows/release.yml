@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
@@ -45,7 +45,7 @@ jobs:
 
   android:
     needs: prepare
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       V: ${{ needs.prepare.outputs.version }}
     steps:
@@ -130,7 +130,7 @@ jobs:
 
   publish:
     needs: [prepare, android, windows, mac]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Release'i yayınla (uygulamalar güncellemeyi görsün)
         env:
