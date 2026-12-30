@@ -7,6 +7,22 @@ const Store = {
     try { const v = localStorage.getItem('vz:' + k); return v == null ? def : JSON.parse(v); } catch { return def; }
   },
   set(k, v) {
+    const track = Sync.tracks(k);
+    const prev = track ? this.get(k, null) : null;
+    this.write(k, v);
+    if (track) Sync.changed(k, prev, v);
+  },
+  keys() {
+    const out = [];
+    for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i)?.startsWith('vz:')) out.push(localStorage.key(i).slice(3));
+    return out;
+  },
+  remove(k) {
+    try { localStorage.removeItem('vz:' + k); } catch {}
+    try { window.native?.storeSet?.(k, null); } catch {}
+  },
+  // Eşitlemeye bildirmeden yaz
+  write(k, v) {
     const json = JSON.stringify(v);
     try { localStorage.setItem('vz:' + k, json); } catch {}
     try { window.native?.storeSet?.(k, json); } catch {}
@@ -34,14 +50,31 @@ const Store = {
   },
 };
 
+/* Şifreli hesap kaydı: IPTV aboneliği + (varsa) Vision oturumu */
 const AccountStore = {
-  async load() {
-    if (window.native) return (await window.native.getAccount()) || null;
-    return Store.get('account', null);
+  async raw() {
+    if (window.native) return (await window.native.getAccount()) || {};
+    return Store.get('account', null) || {};
   },
-  async save(acc) {
-    if (window.native) return window.native.setAccount(acc);
-    if (acc) Store.set('account', acc); else localStorage.removeItem('vz:account');
+  async putRaw(o) {
+    const empty = !o.server && !o.vision;
+    if (window.native) return window.native.setAccount(empty ? null : o);
+    if (empty) localStorage.removeItem('vz:account'); else Store.write('account', o);
+  },
+  async load() {
+    const { vision, ...acc } = await this.raw();
+    return acc.server ? acc : null;
+  },
+  async save(acc, { remote = false } = {}) {
+    const { vision, ...old } = await this.raw();
+    const next = acc ? { profile: acc.profile || '', server: acc.server, username: acc.username, password: acc.password } : {};
+    await this.putRaw({ ...next, ...(vision ? { vision } : {}) });
+    if (acc && !remote && ['profile', 'server', 'username', 'password'].some((k) => (old[k] || '') !== (next[k] || ''))) Sync.touchAccount();
+  },
+  async vision() { return (await this.raw()).vision || null; },
+  async saveVision(session) {
+    const { vision, ...acc } = await this.raw();
+    await this.putRaw(session ? { ...acc, vision: session } : acc);
   },
 };
 
@@ -58,7 +91,7 @@ const Library = {
     const f = this.favs();
     const key = this.favKey(item);
     if (f[key]) delete f[key];
-    else f[key] = { type: item.type, id: item.id, name: item.name, icon: item.icon, ext: item.ext, rating: item.rating, year: item.year, num: item.num, cat: item.cat, t: Date.now() };
+    else f[key] = { type: item.type, id: item.id, name: item.name, icon: item.icon, ext: item.ext, rating: item.rating, year: item.year, num: item.num, cat: item.cat, t: Sync.now() };
     Store.set(this.k('favs'), f);
     document.dispatchEvent(new CustomEvent('library-change'));
     return !!f[key];
@@ -69,7 +102,7 @@ const Library = {
 
   // ---- Favori kanal listeleri (birden çok, adlandırılabilir) ----
   chSnap(ch) {
-    return { type: 'live', id: ch.id, name: ch.name, icon: ch.icon || '', num: ch.num, cat: ch.cat, t: Date.now() };
+    return { type: 'live', id: ch.id, name: ch.name, icon: ch.icon || '', num: ch.num, cat: ch.cat, t: Sync.now() };
   },
   chLists() {
     let lists = Store.get(this.k('chLists'), null);
@@ -77,7 +110,7 @@ const Library = {
       // Eski tek "Favoriler" listesini taşı
       const f = this.favs();
       const old = Object.values(f).filter((x) => x.type === 'live').sort((a, b) => b.t - a.t);
-      lists = old.length ? [{ id: this.newListId(), name: 'Favoriler', items: old.map((c) => this.chSnap(c)), t: Date.now() }] : [];
+      lists = old.length ? [{ id: this.newListId(), name: 'Favoriler', items: old.map((c) => this.chSnap(c)), t: Sync.now() }] : [];
       Store.set(this.k('chLists'), lists);
       if (old.length) {
         for (const k of Object.keys(f)) if (k.startsWith('live:')) delete f[k];
@@ -94,7 +127,7 @@ const Library = {
   chList(id) { return this.chLists().find((l) => l.id === id) || null; },
   createChList(name) {
     const lists = this.chLists();
-    const l = { id: this.newListId(), name: String(name || '').trim().slice(0, 40) || `Liste ${lists.length + 1}`, items: [], t: Date.now() };
+    const l = { id: this.newListId(), name: String(name || '').trim().slice(0, 40) || `Liste ${lists.length + 1}`, items: [], t: Sync.now() };
     lists.push(l);
     this.saveChLists(lists);
     return l;
@@ -145,7 +178,7 @@ const Library = {
   getProgress(key) { return this.progressAll()[key] || null; },
   saveProgress(key, data) {
     const all = this.progressAll();
-    all[key] = { ...(all[key] || {}), ...data, t: Date.now() };
+    all[key] = { ...(all[key] || {}), ...data, t: Sync.now() };
     // Çok büyümesin
     const keys = Object.keys(all);
     if (keys.length > 600) {
@@ -169,9 +202,30 @@ const Library = {
       .slice(0, 30);
   },
 
+  // ---- Son izlenenler (bitenler dahil son açılan içerikler) ----
+  addRecent(item) {
+    const all = Store.get(this.k('recents'), {});
+    all[this.favKey(item)] = { type: item.type, id: item.id, name: item.name, icon: item.icon || '', ext: item.ext, rating: item.rating, year: item.year, num: item.num, cat: item.cat, t: Sync.now() };
+    const old = Object.keys(all).sort((a, b) => all[b].t - all[a].t).slice(30);
+    for (const k of old) delete all[k];
+    Store.set(this.k('recents'), all);
+    document.dispatchEvent(new CustomEvent('library-change'));
+  },
+  recentList() {
+    return Object.values(Store.get(this.k('recents'), {})).sort((a, b) => b.t - a.t).slice(0, 30);
+  },
+
   // ---- Canlı TV ----
   lastChannel() { return Store.get(this.k('lastChannel'), null); },
-  setLastChannel(ch) { Store.set(this.k('lastChannel'), ch); },
+  setLastChannel(ch) {
+    Store.set(this.k('lastChannel'), ch);
+    // Kanallar arasında gezinirken her durak değil, 10 saniye izlenen kanal "son izlenen" olur
+    clearTimeout(this.recentTimer);
+    const scope = this.scope;
+    this.recentTimer = setTimeout(() => {
+      if (this.scope === scope) this.addRecent({ ...ch, type: 'live', cat: getItem('live', ch.id)?.cat ?? ch.cat });
+    }, 10000);
+  },
 };
 
 const Settings = {

@@ -222,6 +222,12 @@ svg.i { width: 22px; height: 22px; flex: none; }
 .hint { font-size: 12.5px; color: var(--text-3); margin: 6px 4px 4px; }
 .login-error { margin-top: 16px; padding: 12px 14px; border-radius: 14px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); color: #fecaca; font-size: 14px; }
 .login-card .btn-block { margin-top: 24px; height: 54px; border-radius: 18px; }
+.login-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; margin-top: 18px; }
+.login-links:empty { display: none; }
+.login-link { padding: 6px 8px; border-radius: 10px; font-size: 14px; color: var(--accent-3); }
+.login-link:hover { color: #fff; background: rgba(255,255,255,0.06); }
+.recovery-code { margin-top: 6px; padding: 18px 12px; border-radius: 16px; text-align: center; font-size: clamp(12.5px, 3.8vw, 16px); font-weight: 700; white-space: nowrap; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; user-select: text; background: rgba(0,0,0,0.35); border: 1px solid var(--glass-border); }
+.menu-info { cursor: default; pointer-events: none; }
 .login-foot { margin: 18px 0 0; font-size: 12.5px; color: var(--text-3); text-align: center; }
 
 /* ---------- Kabuk / Üst menü ---------- */
@@ -920,6 +926,50 @@ video::cue { background: rgba(10, 6, 20, 0.62); color: #fff; font-size: 1.05em; 
 .tv .search input:focus { outline: none; }
 .tv .search:focus-within { outline: 3px solid #ede9fe; outline-offset: 2px; }
 .tv .update-card { bottom: 32px; right: 32px; }
+
+/* ---------- TV'de oynat ---------- */
+html:not(.can-cast) .cast-only { display: none; }
+.pair-code { font-size: 34px; letter-spacing: 0.12em; padding: 22px 12px; }
+.tv .login-card:has(.pair-code) { width: min(820px, 80vw); max-width: none; text-align: center; }
+.tv .login-card:has(.pair-code) p { font-size: 22px; }
+.tv .pair-code { font-size: 84px; padding: 34px 12px; }
+.cast-bar {
+  position: fixed; z-index: 60; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(520px, calc(100vw - 24px)); display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 20px; overflow: hidden; background: var(--glass-solid); border: 1px solid var(--glass-border); box-shadow: var(--glass-shadow);
+}
+.cast-bar > i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent-2); }
+.cast-bar .round-btn { width: 42px; height: 42px; flex: none; }
+.cast-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; }
+.cast-open img { width: 42px; height: 42px; object-fit: cover; border-radius: 10px; }
+.cast-open span { min-width: 0; }
+.cast-open b, .cast-open small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cast-open small { color: var(--accent-3); font-size: 12.5px; }
+.cast-sheet { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: radial-gradient(900px 600px at 50% 0%, #241a42, var(--bg) 70%); }
+.cast-box { width: min(440px, 100%); text-align: center; }
+.cast-box .md-close { top: 20px; }
+.cast-art { position: relative; width: min(230px, 52vw); aspect-ratio: 2/3; max-height: 40vh; margin: 0 auto 20px; border-radius: 22px; overflow: hidden; display: grid; place-items: center; background: #1b1726; border: 1px solid var(--line-2); }
+.cast-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cast-art.live { aspect-ratio: 1; }
+.cast-art.live img { object-fit: contain; padding: 24px; }
+.cast-art b { font-size: 34px; color: var(--accent-3); }
+.cast-status { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--accent-3); }
+.cast-status svg.i { width: 18px; height: 18px; }
+.cast-box h2 { margin: 8px 0 2px; font-size: 24px; }
+.cast-box p { margin: 0 0 14px; }
+.cast-box input[type=range] { width: 100%; accent-color: var(--accent); }
+.cast-time { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.cast-controls { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 18px 0 22px; }
+.cast-controls .round-btn { width: 54px; height: 54px; }
+.cast-controls .round-btn.big { width: 70px; height: 70px; border-radius: 24px; }
+.cast-acts { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.dev-row { display: flex; align-items: center; gap: 12px; padding: 10px 6px; }
+.dev-row .fp-name { flex: 1; min-width: 0; }
+.dev-row small { display: block; color: var(--text-3); }
+@media (max-width: 760px) { .cast-bar { bottom: 76px; } }
+
+/* TV önizlemesi: görüntü sayfanın arkasındaki yerel yüzeyde. Sayfa o alanı saydam bırakır. */
+.native-video, .native-video body, .native-video .live-screen, .native-video .live-screen video { background: transparent; }
+.native-video .live-screen { border-radius: 0; }
 
 /* ---------- Dokunmatik ekranlar: fareyle görünen öğeler hep görünsün ---------- */
 @media (hover: none) {

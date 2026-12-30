@@ -1,0 +1,14 @@
+{
+  "name": "vision-server",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Vision hesap ve senkron sunucusu",
+  "main": "src/index.js",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/index.js",
+    "invite": "node src/cli.js invite",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": { "ws": "^8.18.0" }
+}

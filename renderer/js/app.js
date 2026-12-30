@@ -16,6 +16,9 @@ const App = {
     window.__vzBack = () => this.back();
     if (window.native?.version) $('#app-version').textContent = ` · v${window.native.version}`;
     this.bindLogin();
+    VisionUI.bind();
+    this.bindSync();
+    Cast.init();
     this.bindNav();
     this.bindKeys();
 
@@ -30,11 +33,14 @@ const App = {
       if (e.target.closest('[data-act="close-modal"]')) Detail.close();
     });
 
+    await Sync.start().catch((e) => console.error('sync', e));
     const saved = await AccountStore.load();
     if (saved) {
       this.fillLogin(saved);
       this.showLogin(true);
       await this.login(saved, { silent: true });
+    } else if (Vision.available && !Sync.session) {
+      VisionUI.show(VisionUI.first);
     } else {
       this.showLogin();
     }
@@ -44,6 +50,11 @@ const App = {
   showLogin(busy = false) {
     $('#shell').hidden = true;
     $('#login').hidden = false;
+    $('#login-form').hidden = false;
+    $('#vision-form').hidden = true;
+    $('#login-links').innerHTML = this.changing ? '<button type="button" class="login-link" data-act="cancel-iptv">Vazgeç</button>'
+      : Sync.session ? '<button type="button" class="login-link" data-act="logout">Vision hesabından çık</button>'
+        : Vision.available ? '<button type="button" class="login-link" data-act="vision-login">Vision hesabıyla gir</button>' : '';
     $('#login-submit').classList.toggle('loading', busy);
     Spatial.autoFocus($('#login'));
     Updates.render();
@@ -103,6 +114,7 @@ const App = {
       const info = await api.authenticate();
       this.profile = (acc.profile || '').trim() || 'Profilim';
       await AccountStore.save({ profile: this.profile, server: api.server, username: api.username, password: api.password });
+      this.changing = false;
       this.api = api;
       Library.setScope(api.id);
       Catalog.reset();
@@ -119,6 +131,7 @@ const App = {
   enterApp(info) {
     $('#login').hidden = true;
     $('#shell').hidden = false;
+    Cast.updateAvail();
     Updates.render();
     const u = info.user_info || {};
     this.updateAvatar();
@@ -135,7 +148,82 @@ const App = {
     }
   },
 
+  // Açık sayfayı bırakıp giriş ekranına geç
+  leaveApp() {
+    setTimeout(() => Cast.updateAvail());
+    Player.close();
+    Presence.clear();
+    if (this.route?.name === 'live') Live.leave();
+    this.route = null;
+    $('#view').innerHTML = '';
+    $('#account-menu').hidden = true;
+  },
+
+  /* ---------- Vision hesabı ve eşitleme ---------- */
+  bindSync() {
+    document.addEventListener('sync-status', () => {
+      const el = $('#sync-state');
+      if (el) el.textContent = VisionUI.statusText();
+    });
+    document.addEventListener('vision-expired', () => {
+      toast('Vision oturumun kapandı. Eşitleme için tekrar giriş yap.', 6000);
+      if (this.api) this.renderAccountMenu();
+    });
+    document.addEventListener('vision-removed', () => {
+      this.leaveApp();
+      this.api = null;
+      this.fillLogin({ profile: '' });
+      VisionUI.show(VisionUI.first, { cancel: null });
+      toast('Bu cihaz Vision hesabından çıkarıldı', 6000);
+    });
+    // Abonelik başka cihazda değişti
+    document.addEventListener('vision-account', (e) => {
+      const a = e.detail;
+      if (!this.api) return;
+      if (a.server !== this.api.server || a.username !== this.api.username || a.password !== this.api.password) {
+        this.leaveApp();
+        this.fillLogin(a);
+        this.showLogin(true);
+        this.login(a, { silent: true });
+      } else if ((a.profile || '') !== this.profile) {
+        this.profile = a.profile || 'Profilim';
+        this.updateAvatar();
+      }
+    });
+    document.addEventListener('sync-applied', (e) => {
+      if (!this.api) return;
+      document.dispatchEvent(new CustomEvent('library-change'));
+      const name = this.route?.name;
+      const has = (n) => e.detail.some((k) => k.endsWith(n));
+      if (Player.isOpen || NativePlayer.session) return;
+      if (name === 'live' && has(':chLists')) Live.refreshFavs();
+      if (name === 'mylist' && (has(':favs') || has(':chLists'))) this.go('mylist', {}, { replace: true });
+      if ((has('hideAdult') || has(':catKinds')) && ['home', 'movies', 'series'].includes(name) && $('#modal').hidden && !Dialog.isOpen) this.go(name, this.route.params, { replace: true });
+    });
+    // Duraklatma, kapanış ve arka plana geçişte ilerleme hemen gitsin
+    $('#player-video').addEventListener('pause', () => { if (Player.isOpen) { Player.saveProgress(false); Sync.flush(); } });
+    document.addEventListener('player-closed', () => Sync.flush());
+    document.addEventListener('visibilitychange', () => (document.hidden ? Sync.flush() : Sync.wake()));
+    window.addEventListener('online', () => Sync.wake());
+  },
+
+  async visionLogout() {
+    await Sync.flush();
+    if (Sync.pending) await new Promise((r) => setTimeout(r, 1500));
+    const text = Sync.pending
+      ? 'Sunucuya ulaşılamadığı için bazı değişikliklerin henüz gönderilmedi. Çıkarsan bunlar kaybolur.'
+      : 'Listelerin ve abonelik bilgilerin bu cihazdan silinir, hesabında kalır.';
+    if (!(await Dialog.confirm({ title: 'Vision hesabından çıkılsın mı?', text, ok: 'Çıkış yap', danger: true }))) return;
+    this.leaveApp();
+    await Sync.signOut();
+    this.api = null;
+    this.changing = false;
+    this.fillLogin({ profile: '' });
+    VisionUI.show(VisionUI.first, { cancel: null });
+  },
+
   async logout() {
+    if (Sync.session) return this.visionLogout();
     Player.close();
     Presence.clear();
     if (this.route?.name === 'live') Live.leave();
@@ -194,6 +282,7 @@ const App = {
           ${s.timezone ? `<div>Saat dilimi <b>${esc(s.timezone)}</b></div>` : ''}
         </div>
       </div>
+      ${VisionUI.menuHtml()}
       <button class="menu-item" data-act="toggle-adult">${icon('shield')}Yetişkin içerikleri gizle<span class="switch ${Settings.hideAdult ? 'on' : ''}"></span></button>
       ${window.native?.isElectron ? `<button class="menu-item" data-act="toggle-discord">${icon('discord')}Discord'da ne izlediğimi göster<span class="switch ${Settings.discord ? 'on' : ''}"></span></button>` : ''}
       ${Catalog.hasOverrides() ? `<button class="menu-item" data-act="reset-cats">${icon('restart')}Gizlenen / taşınan kategorileri sıfırla</button>` : ''}
@@ -221,6 +310,17 @@ const App = {
       }
       if (!e.target.closest('#account')) { menu.hidden = true; $('.profile-chip')?.classList.remove('open'); }
       if (act === 'logout') this.logout();
+      const back = () => { VisionUI.cancel = null; this.enterApp(this.api.info); };
+      if (act === 'vision-login') {
+        const inApp = !!this.api;
+        if (inApp) this.leaveApp();
+        VisionUI.show(VisionUI.first, { cancel: inApp ? back : null });
+      }
+      if (act === 'vision-pair') { menu.hidden = true; VisionUI.pairDevice(); }
+      if (act === 'vision-devices') { menu.hidden = true; VisionUI.devices(); }
+      if (act === 'vision-password') { this.leaveApp(); VisionUI.show('change', { cancel: back }); }
+      if (act === 'change-iptv') { this.leaveApp(); this.changing = true; this.showLogin(); }
+      if (act === 'cancel-iptv') { this.changing = false; back(); }
       if (act === 'check-update') { menu.hidden = true; Updates.check(); }
       if (act === 'refresh') {
         this.api?.clearCache();
@@ -309,6 +409,7 @@ const App = {
   // Geri tuşu (Android): açık pencereleri kapat, sonra önceki sayfaya dön. false → uygulamadan çık
   back() {
     if (Dialog.isOpen) { Dialog.close(); return true; }
+    if (Cast.sheetOpen) { Cast.closeSheet(); return true; }
     const menu = $('#account-menu');
     if (!menu.hidden) {
       menu.hidden = true;

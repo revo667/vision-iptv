@@ -23,7 +23,7 @@ const Player = {
 
     // ikonlar
     $$('[data-p]', this.el).forEach((b) => {
-      const map = { fav: 'star', close: 'back', play: 'play', back10: 'back10', fwd10: 'fwd10', 'prev-ch': 'chevUp', 'next-ch': 'chevDown', mute: 'volume', 'next-ep': 'next', channels: 'list', tracks: 'captions', speed: 'speed', external: 'external', pip: 'pip', fullscreen: 'maximize' };
+      const map = { cast: 'cast', fav: 'star', close: 'back', play: 'play', back10: 'back10', fwd10: 'fwd10', 'prev-ch': 'chevUp', 'next-ch': 'chevDown', mute: 'volume', 'next-ep': 'next', channels: 'list', tracks: 'captions', speed: 'speed', external: 'external', pip: 'pip', fullscreen: 'maximize' };
       if (map[b.dataset.p]) b.innerHTML = icon(map[b.dataset.p]);
     });
 
@@ -69,6 +69,8 @@ const Player = {
 
   /* ---------- Açılış ---------- */
   open(session) {
+    if (Cast.intercept(session)) return;
+    this.error = '';
     if (NativePlayer.available) return NativePlayer.open(session);
     this.closeMenus();
     $('#p-error').hidden = true;
@@ -76,6 +78,7 @@ const Player = {
     $('#p-notice').hidden = true;
     clearInterval(this.nextTimer);
     this.session = session;
+    if (session.kind !== 'live') Library.addRecent(session.item);
     this.el.hidden = false;
     this.el.classList.toggle('is-live', session.kind === 'live');
     this.el.classList.toggle('has-next', !!this.nextEpisode());
@@ -92,10 +95,10 @@ const Player = {
     this.updatePresence();
   },
 
-  playMovie(movie, { resume = true } = {}) {
+  playMovie(movie, { resume = true, startAt: at } = {}) {
     const key = `movie:${movie.id}`;
     const prog = Library.getProgress(key);
-    const startAt = resume && prog && !prog.done && prog.pos > 20 ? prog.pos - 3 : 0;
+    const startAt = at ?? (resume && prog && !prog.done && prog.pos > 20 ? prog.pos - 3 : 0);
     const url = App.api.movieUrl(movie.id, movie.ext);
     this.open({
       kind: 'movie',
@@ -109,12 +112,12 @@ const Player = {
   },
 
   // series: normalize edilmiş dizi; episodes: sıralı bölüm listesi; index: bölüm sırası
-  playEpisode(series, episodes, index, { resume = true } = {}) {
+  playEpisode(series, episodes, index, { resume = true, startAt: at } = {}) {
     const ep = episodes[index];
     if (!ep) return;
     const key = `ep:${ep.id}`;
     const prog = Library.getProgress(key);
-    const startAt = resume && prog && !prog.done && prog.pos > 20 ? prog.pos - 3 : 0;
+    const startAt = at ?? (resume && prog && !prog.done && prog.pos > 20 ? prog.pos - 3 : 0);
     const url = App.api.episodeUrl(ep.id, ep.ext);
     this.open({
       kind: 'episode',
@@ -322,6 +325,16 @@ const Player = {
         }
         break;
       case 'tracks': this.toggleMenu('tracks', b); break;
+      case 'cast': {
+        const s = this.session;
+        Cast.pick().then((ok) => {
+          if (!ok || this.session !== s) return;
+          const pos = this.video.currentTime;
+          this.close();
+          Cast.transfer(s, pos);
+        });
+        break;
+      }
       case 'speed': this.toggleMenu('speed', b); break;
       case 'external': this.toggleMenu('external', b); break;
       case 'pip': this.togglePip(); break;
@@ -630,6 +643,8 @@ const Player = {
   },
 
   showError(msg) {
+    this.error = msg;
+    Cast.report();
     const s = this.session;
     const box = $('#p-error');
     const isVod = s && s.kind !== 'live';
@@ -681,6 +696,67 @@ const Player = {
   },
 };
 
+/* Android TV: canlı yayın önizlemesi. StreamEngine ile aynı arayüz; görüntü, sayfanın arkasındaki yerel
+   yüzeyde çizilir ve tam ekran aynı oynatıcıyı devralır. */
+class NativePreview {
+  constructor(video, box) {
+    this.video = video; // yalnızca ses düzeyi / sessiz durumu için
+    video.style.visibility = 'hidden'; // WebView boş videoya gri bir simge çizer, görüntüyü örtmesin
+    this.box = box;
+    this.mode = null;
+    this.onError = () => {};
+    this.onStatus = () => {};
+    this.place = () => { if (this.mode) window.native.previewPlace(this.rect()); };
+    this.resize = new ResizeObserver(this.place);
+    this.resize.observe(box);
+    box.closest('.live-stage').addEventListener('scroll', this.place, { passive: true });
+    video.addEventListener('volumechange', () => { if (this.mode) window.native.previewVolume(this.volume()); });
+    if (!NativePreview.listening) {
+      NativePreview.listening = true;
+      window.native.on((ev) => { if (ev.type === 'preview') NativePreview.current?.onEvent(ev); });
+    }
+    NativePreview.current = this;
+    Engines.all.add(this);
+  }
+  volume() { return this.video.muted ? 0 : this.video.volume; }
+  rect() {
+    const r = this.box.getBoundingClientRect();
+    const b = this.box.clientLeft;
+    return { x: (r.left + b) / innerWidth, y: (r.top + b) / innerHeight, w: this.box.clientWidth / innerWidth, h: this.box.clientHeight / innerHeight };
+  }
+  load({ id, urls }) {
+    Engines.stopAll(this);
+    Engines.active.add(this);
+    this.mode = 'native';
+    this.id = String(id);
+    this.onStatus('loading');
+    window.native.preview({ id: this.id, urls, volume: this.volume(), audioLang: Settings.audioLang || '', subLang: Settings.subLang || '', ...this.rect() });
+  }
+  onEvent(ev) {
+    if (!this.mode || ev.id !== this.id) return;
+    if (ev.state === 'error') { this.show(false); this.onError(ev.msg); return; }
+    if (ev.state === 'ready') this.show(true);
+    this.onStatus(ev.state);
+  }
+  show(on) { document.documentElement.classList.toggle('native-video', on); }
+  // Tam ekran oynatıcıyı devralacak: yayını kapatma
+  handOff() {
+    this.mode = null;
+    this.show(false);
+    Engines.active.delete(this);
+  }
+  stop() {
+    if (this.mode) window.native.previewStop();
+    this.handOff();
+  }
+  destroy() {
+    this.handOff();
+    window.native.previewStop(); // tam ekrandan yeni dönüldüyse yayın hâlâ açık olabilir
+    this.resize.disconnect();
+    if (NativePreview.current === this) NativePreview.current = null;
+  }
+}
+
 /* Android: film, dizi ve canlı yayın cihazın oynatıcısında (Media3 / ExoPlayer) açılır.
    İlerleme, sıradaki bölüm, kanal değişimi ve dil tercihleri buraya olay olarak gelir. */
 const NativePlayer = {
@@ -699,7 +775,9 @@ const NativePlayer = {
 
   open(s) {
     const api = App.api;
-    const opts = { kind: s.kind, audioLang: Settings.audioLang || '', subLang: Settings.subLang || '' };
+    this.state = null;
+    this.background = false;
+    const opts = { kind: s.kind, cast: Cast.targets().length > 0, audioLang: Settings.audioLang || '', subLang: Settings.subLang || '' };
     if (s.kind === 'live') {
       const list = s.list && s.list.length ? s.list : [s.item];
       s.list = list;
@@ -716,6 +794,7 @@ const NativePlayer = {
       opts.index = s.index;
     }
     this.session = s;
+    if (s.kind !== 'live') Library.addRecent(s.item);
     window.native.play(opts);
     if (s.kind === 'live') this.sendEpg(s.item);
   },
@@ -734,8 +813,17 @@ const NativePlayer = {
   onEvent(ev) {
     const s = this.session;
     if (!s) return;
-    if (ev.ev === 'progress') {
+    if (ev.ev === 'state') {
+      this.state = ev;
+      Cast.report();
+    } else if (ev.ev === 'cast') {
+      s.castPos = +ev.pos || 0; // "TV'de oynat": oynatıcı kapanınca aktarılır
+    } else if (ev.ev === 'background' || ev.ev === 'foreground') {
+      this.background = ev.ev === 'background';
+      Cast.updateAvail();
+    } else if (ev.ev === 'progress') {
       this.saveProgress(s, ev);
+      if (ev.paused) Sync.flush();
     } else if (ev.ev === 'item' && s.kind === 'episode') {
       s.index = ev.index;
     } else if (ev.ev === 'channel' && s.kind === 'live') {
@@ -751,6 +839,9 @@ const NativePlayer = {
       this.session = null;
       document.dispatchEvent(new CustomEvent('library-change'));
       document.dispatchEvent(new CustomEvent('player-closed', { detail: s }));
+      // Canlı önizleme sayfası açık değilse devredilen yayın arkada kalmasın
+      if (App.route?.name !== 'live') window.native.previewStop?.();
+      if (s.castPos != null) Cast.transfer(s, s.castPos);
     }
   },
 

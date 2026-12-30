@@ -7,6 +7,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node --test test/*.test.js",
     "dist": "electron-builder --mac dmg zip --arm64",
     "dist:win": "electron-builder --win nsis --x64",
     "android": "cd android && ./gradlew assembleRelease",

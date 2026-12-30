@@ -51,8 +51,10 @@
         <span class="btn-label">Giriş yap</span>
         <span class="spinner sm"></span>
       </button>
+      <div class="login-links" id="login-links"></div>
       <p class="login-foot">Bilgilerin yalnızca bu cihazda, şifrelenmiş olarak saklanır.<span id="app-version"></span></p>
     </form>
+    <form id="vision-form" class="login-card" autocomplete="off" hidden></form>
   </section>
 
   <!-- UYGULAMA -->
@@ -142,6 +144,7 @@
           <button class="p-btn live-only" data-p="channels" title="Kanal listesi"></button>
           <button class="p-btn" data-p="tracks" id="p-tracks" title="Ses ve altyazı"></button>
           <button class="p-btn vod-only" data-p="speed" title="Oynatma hızı"></button>
+          <button class="p-btn cast-only" data-p="cast" title="TV'de oynat"></button>
           <button class="p-btn" data-p="external" title="Harici oynatıcıda aç"></button>
           <button class="p-btn" data-p="pip" title="Resim içinde resim"></button>
           <button class="p-btn" data-p="fullscreen" id="p-fs" title="Tam ekran (F)"></button>
@@ -154,12 +157,20 @@
     <div class="p-notice" id="p-notice" hidden></div>
   </div>
 
+  <!-- TV'DE OYNAT: kumanda -->
+  <div id="cast-bar" class="cast-bar" hidden></div>
+  <div id="cast-sheet" class="cast-sheet" hidden></div>
+
   <div id="toast" class="toast"></div>
 
   <script src="../node_modules/hls.js/dist/hls.min.js"></script>
   <script src="../node_modules/mpegts.js/dist/mpegts.js"></script>
   <script src="js/util.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/vault.js"></script>
+  <script src="js/records.js"></script>
+  <script src="js/sync.js"></script>
   <script src="js/library.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/player.js"></script>
@@ -169,6 +180,8 @@
   <script src="js/updates.js"></script>
   <script src="js/views.js"></script>
   <script src="js/live.js"></script>
+  <script src="js/cast.js"></script>
+  <script src="js/vision-account.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

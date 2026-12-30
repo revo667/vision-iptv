@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -43,6 +44,8 @@ public class MainActivity extends Activity {
     static final String START_URL = "https://" + HOST + "/www/renderer/index.html";
 
     private WebView web;
+    private SurfaceView previewSurface; // TV önizlemesi: WebView'in arkasında, sayfa o alanı saydam bırakır
+    private boolean previewing;
     private FrameLayout root;
     private Stores stores;
     private WebViewAssetLoader assets;
@@ -66,6 +69,12 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.parseColor("#09080E"));
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#09080E"));
+        if (isTv) {
+            web.setBackgroundColor(Color.TRANSPARENT);
+            previewSurface = new SurfaceView(this);
+            previewSurface.setVisibility(View.GONE);
+            root.addView(previewSurface, new FrameLayout.LayoutParams(1, 1));
+        }
         root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
         // TV: tam ekran. Telefon/tablet: durum ve gezinme çubukları görünür, içerik aralarına oturur
@@ -204,7 +213,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // Tam ekran oynatıcı açılmadıysa uygulamadan çıkılmıştır: yayını kapat
+        if (PlayerSession.active == null) stopPreview();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (PlayerSession.active == null) LivePlayer.release();
         if (PlayerSession.listener != null) PlayerSession.listener = null;
         web.destroy();
         super.onDestroy();
@@ -260,6 +277,41 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /* ---------- TV canlı yayın önizlemesi ---------- */
+    private void startPreview(String json) {
+        if (previewSurface == null || PlayerSession.active != null && !PlayerSession.active.isFinishing()) return;
+        try {
+            JSONObject o = new JSONObject(json);
+            placePreview(o);
+            previewSurface.setVisibility(View.VISIBLE);
+            LivePlayer.preview(this, o);
+            LivePlayer.player.setVideoSurfaceView(previewSurface);
+            previewing = true;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception e) {
+            Log.w("VisionPreview", "önizleme açılamadı", e);
+        }
+    }
+
+    private void stopPreview() {
+        if (!previewing && LivePlayer.player == null) return;
+        previewing = false;
+        LivePlayer.release();
+        if (previewSurface != null) previewSurface.setVisibility(View.GONE);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // Konum, sayfa boyutuna oranla gelir (sayfa 1600 px genişliğe ölçeklidir)
+    private void placePreview(JSONObject o) {
+        int w = web.getWidth(), ht = web.getHeight();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) previewSurface.getLayoutParams();
+        lp.leftMargin = (int) Math.round(o.optDouble("x") * w);
+        lp.topMargin = (int) Math.round(o.optDouble("y") * ht);
+        lp.width = (int) Math.round(o.optDouble("w") * w);
+        lp.height = (int) Math.round(o.optDouble("h") * ht);
+        previewSurface.setLayoutParams(lp);
     }
 
     /* ---------- Yardımcılar ---------- */
@@ -350,6 +402,39 @@ public class MainActivity extends Activity {
         public void play(String opts) {
             PlayerSession.pendingOpts = opts;
             runOnUiThread(() -> startActivity(new Intent(MainActivity.this, PlayerActivity.class)));
+        }
+
+        @JavascriptInterface
+        public void preview(String json) {
+            runOnUiThread(() -> startPreview(json));
+        }
+
+        @JavascriptInterface
+        public void previewPlace(String json) {
+            runOnUiThread(() -> {
+                try {
+                    if (previewing) placePreview(new JSONObject(json));
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void previewVolume(float v) {
+            runOnUiThread(() -> {
+                if (LivePlayer.player != null) LivePlayer.player.setVolume(v);
+            });
+        }
+
+        @JavascriptInterface
+        public void previewStop() {
+            runOnUiThread(MainActivity.this::stopPreview);
+        }
+
+        @JavascriptInterface
+        public void playerCommand(String json) {
+            PlayerActivity p = PlayerSession.active;
+            if (p != null) p.command(json);
         }
 
         @JavascriptInterface

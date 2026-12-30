@@ -20,19 +20,12 @@ import android.window.OnBackInvokedDispatcher;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
-import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.PlayerView;
 
@@ -43,7 +36,11 @@ import org.json.JSONObject;
 public class PlayerActivity extends Activity {
     private ExoPlayer player;
     private PlayerView view;
-    private DefaultTrackSelector selector;
+    private boolean tv;
+    private boolean handedBack;
+    private boolean external;
+    private String errorMsg = "";
+    private int loadedIndex = -1; // oynatıcıda gerçekten yüklü kanal (zap beklerken index'ten farklı olabilir)
 
     private String kind = "movie";
     private JSONArray items = new JSONArray();
@@ -52,7 +49,7 @@ public class PlayerActivity extends Activity {
     private int urlIdx;
 
     private View topBar, channelPanel, nextCard, errorPanel;
-    private TextView title, subtitle, osd, liveBadge, btnChannels, btnExternal, btnBack;
+    private TextView title, subtitle, osd, liveBadge, btnChannels, btnExternal, btnBack, btnCast;
     private TextView nextTitle, btnNextNow, btnNextCancel, errTitle, errText;
     private ListView channelList;
     private ChannelAdapter adapter;
@@ -78,6 +75,7 @@ public class PlayerActivity extends Activity {
         @Override
         public void run() {
             emitProgress(false);
+            emitState();
             h.postDelayed(this, 5000);
         }
     };
@@ -105,32 +103,17 @@ public class PlayerActivity extends Activity {
         bindViews();
         hideSystemBars();
         PlayerSession.active = this;
+        btnCast.setVisibility(opts.optBoolean("cast") ? View.VISIBLE : View.GONE);
 
-        // Oynatıcı: ExoPlayer + cihazın çözemediği sesler için FFmpeg (AC3, E-AC3, DTS, TrueHD…)
-        selector = new DefaultTrackSelector(this);
-        DefaultTrackSelector.Parameters.Builder p = selector.buildUponParameters();
-        String audioLang = opts.optString("audioLang", "");
-        String subLang = opts.optString("subLang", "");
-        if (!audioLang.isEmpty()) p.setPreferredAudioLanguage(audioLang);
-        if (!subLang.isEmpty() && !subLang.equals("off")) p.setPreferredTextLanguage(subLang);
-        selector.setParameters(p);
-
-        DefaultRenderersFactory rf = new DefaultRenderersFactory(this)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-                .setEnableDecoderFallback(true);
-        // API ile aynı ağ katmanı: şifreli DNS + IPv4 önceliği, http↔https yönlendirmeleri
-        OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(Net.client())
-                .setUserAgent(ApiProxy.USER_AGENT);
-        player = new ExoPlayer.Builder(this, rf)
-                .setTrackSelector(selector)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
-                .setSeekBackIncrementMs(10000)
-                .setSeekForwardIncrementMs(10000)
-                .build();
-        player.addListener(new Listener());
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            player.addAnalyticsListener(new androidx.media3.exoplayer.util.EventLogger());
-        }
+        // TV: önizlemede çalan yayını olduğu gibi devral (yeniden yükleme yok)
+        tv = MainActivity.detectTv(this);
+        JSONObject first = isLive() ? channels.optJSONObject(index) : null;
+        if (tv && first != null) player = LivePlayer.take(first.optString("id"));
+        else LivePlayer.release();
+        boolean adopted = player != null;
+        if (adopted) player.setVolume(1f);
+        else player = LivePlayer.create(this, opts.optString("audioLang", ""), opts.optString("subLang", ""));
+        player.addListener(playerListener);
         view.setPlayer(player);
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> {
             topBar.setVisibility(v == View.VISIBLE ? View.VISIBLE : View.GONE);
@@ -154,7 +137,8 @@ public class PlayerActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
 
-        if (live) playChannel(index);
+        if (adopted) adoptChannel();
+        else if (live) playChannel(index);
         else playItem(index, (long) (items.optJSONObject(index) != null ? items.optJSONObject(index).optDouble("startAt", 0) * 1000 : 0));
         h.postDelayed(progressTick, 5000);
         view.showController(); // başlık ve kontroller birlikte görünüp birlikte gizlensin
@@ -172,6 +156,8 @@ public class PlayerActivity extends Activity {
         btnChannels = findViewById(R.id.btn_channels);
         btnExternal = findViewById(R.id.btn_external);
         btnBack = findViewById(R.id.btn_back);
+        btnCast = findViewById(R.id.btn_cast);
+        btnCast.setOnClickListener(v -> castAway());
         channelPanel = findViewById(R.id.channel_panel);
         channelList = findViewById(R.id.channel_list);
         nextCard = findViewById(R.id.next_card);
@@ -243,7 +229,7 @@ public class PlayerActivity extends Activity {
         nextCard.setVisibility(View.GONE);
         title.setText(it.optString("title"));
         subtitle.setText(it.optString("sub"));
-        player.setMediaItem(mediaItem(it.optString("url")), Math.max(0, startMs));
+        player.setMediaItem(LivePlayer.mediaItem(it.optString("url")), Math.max(0, startMs));
         player.prepare();
         player.setPlayWhenReady(true);
         emit("item", null);
@@ -305,6 +291,24 @@ public class PlayerActivity extends Activity {
         emit("channel", null);
     }
 
+    // Önizlemeden devralınan yayın: yalnızca başlık ve durum, yeni bağlantı açılmaz
+    private void adoptChannel() {
+        JSONObject ch = channel();
+        urlIdx = LivePlayer.urlIdx;
+        loadedIndex = index;
+        title.setText(ch.optString("name"));
+        subtitle.setText(ch.optString("sub", ""));
+        adapter.notifyDataSetChanged();
+        Tracks t = player.getCurrentTracks();
+        if (!t.getGroups().isEmpty()) {
+            tracksSeen = true;
+            initialAudio = selectedLang(t, C.TRACK_TYPE_AUDIO);
+            initialText = selectedLang(t, C.TRACK_TYPE_TEXT);
+        }
+        player.setPlayWhenReady(true);
+        emit("channel", null);
+    }
+
     private void loadChannelUrl() {
         JSONObject ch = channel();
         JSONArray urls = ch != null ? ch.optJSONArray("urls") : null;
@@ -312,7 +316,8 @@ public class PlayerActivity extends Activity {
             showError("Kanal açılamadı", "Kanal şu an yayında olmayabilir.");
             return;
         }
-        player.setMediaItem(mediaItem(urls.optString(urlIdx)));
+        loadedIndex = index;
+        player.setMediaItem(LivePlayer.mediaItem(urls.optString(urlIdx)));
         player.prepare();
         player.setPlayWhenReady(true);
     }
@@ -344,13 +349,6 @@ public class PlayerActivity extends Activity {
     }
 
     /* ---------- Ortak ---------- */
-    private MediaItem mediaItem(String url) {
-        MediaItem.Builder b = new MediaItem.Builder().setUri(url);
-        String path = url.toLowerCase();
-        if (path.contains(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
-        return b.build();
-    }
-
     private void showOsd(String text) {
         osd.setText(text);
         osd.setVisibility(View.VISIBLE);
@@ -362,12 +360,15 @@ public class PlayerActivity extends Activity {
         errTitle.setText(t);
         errText.setText(msg);
         errorPanel.setVisibility(View.VISIBLE);
+        errorMsg = msg;
+        emitState();
         view.hideController();
         findViewById(R.id.btn_retry).requestFocus();
     }
 
     private void hideError() {
         errorPanel.setVisibility(View.GONE);
+        errorMsg = "";
     }
 
     private void retry() {
@@ -398,6 +399,7 @@ public class PlayerActivity extends Activity {
         String url = currentUrl();
         if (url == null) return;
         emitProgress(false);
+        external = true;
         player.stop(); // tek bağlantı sınırı: kendi akışımızı kapat
         MainActivity.openExternal(this, url, title.getText().toString());
         finish();
@@ -418,10 +420,25 @@ public class PlayerActivity extends Activity {
         return e.getMessage() != null ? e.getMessage() : "Oynatma hatası.";
     }
 
+    private final Player.Listener playerListener = new Listener();
+
     private class Listener implements Player.Listener {
+        @Override
+        public void onPositionDiscontinuity(Player.PositionInfo from, Player.PositionInfo to, int reason) {
+            emitState();
+        }
+
+        @Override
+        public void onIsPlayingChanged(boolean playing) {
+            // Kullanıcı duraklattı: kaldığı yer hemen eşitlensin
+            emitState();
+            if (!playing && player != null && player.getPlaybackState() == Player.STATE_READY && !player.getPlayWhenReady()) emitProgress(false, true);
+        }
+
         @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY) hideError();
+            emitState();
             if (state == Player.STATE_ENDED) {
                 if (isLive()) {
                     h.postDelayed(PlayerActivity.this::loadChannelUrl, 1000); // yayın koptu → yeniden bağlan
@@ -499,6 +516,10 @@ public class PlayerActivity extends Activity {
     }
 
     private void emitProgress(boolean done) {
+        emitProgress(done, false);
+    }
+
+    private void emitProgress(boolean done, boolean paused) {
         if (isLive() || player == null) return;
         long dur = player.getDuration();
         if (dur == C.TIME_UNSET || dur <= 0) return;
@@ -507,6 +528,7 @@ public class PlayerActivity extends Activity {
             o.put("pos", (done ? dur : player.getCurrentPosition()) / 1000.0);
             o.put("dur", dur / 1000.0);
             o.put("done", done);
+            o.put("paused", paused);
             emit("progress", o);
         } catch (Exception ignored) {
         }
@@ -531,11 +553,99 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    /* ---------- TV'de oynat ---------- */
+    // Kumandaya giden durum: her değişiklikte ve 5 saniyede bir
+    private void emitState() {
+        if (player == null || closedSent) return;
+        try {
+            JSONObject o = new JSONObject();
+            long dur = player.getDuration();
+            int st = player.getPlaybackState();
+            o.put("pos", player.getCurrentPosition() / 1000.0);
+            o.put("dur", dur == C.TIME_UNSET || dur < 0 ? 0 : dur / 1000.0);
+            o.put("paused", !player.getPlayWhenReady());
+            o.put("loading", errorMsg.isEmpty() && (st == Player.STATE_BUFFERING || st == Player.STATE_IDLE));
+            o.put("error", errorMsg);
+            emit("state", o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // Bu cihazda çalanı TV'ye aktar: önce yayını kapat (tek bağlantı sınırı), gerisini arayüz yapar
+    private void castAway() {
+        emitProgress(false);
+        try {
+            JSONObject o = new JSONObject();
+            o.put("pos", isLive() ? 0 : player.getCurrentPosition() / 1000.0);
+            emit("cast", o);
+        } catch (Exception ignored) {
+        }
+        external = true;
+        player.stop();
+        finish();
+    }
+
+    // Kumandadan gelen komut
+    void command(String json) {
+        runOnUiThread(() -> {
+            if (player == null || isFinishing()) return;
+            try {
+                JSONObject o = new JSONObject(json);
+                switch (o.optString("cmd")) {
+                    case "play":
+                        if (isLive() && !player.getPlayWhenReady()) player.seekToDefaultPosition();
+                        player.setPlayWhenReady(true);
+                        break;
+                    case "pause":
+                        player.setPlayWhenReady(false);
+                        break;
+                    case "seek":
+                        if (!isLive()) player.seekTo(Math.max(0, (long) (o.optDouble("pos", 0) * 1000)));
+                        break;
+                    case "next":
+                    case "prev":
+                        int d = o.optString("cmd").equals("next") ? 1 : -1;
+                        if (isLive()) zap(d);
+                        else if (index + d >= 0 && index + d < items.length()) {
+                            h.removeCallbacks(nextTick);
+                            emitProgress(false);
+                            playItem(index + d, 0);
+                        }
+                        break;
+                    case "close":
+                        emitProgress(false);
+                        external = true; // yayın önizlemeye devredilmesin, bağlantı kapansın
+                        player.stop();
+                        finish();
+                        break;
+                    default:
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        emit("foreground", null);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!isFinishing()) emit("background", null);
+    }
+
     /* ---------- Arayüzden güncelleme (ör. yayın akışı) ---------- */
     void update(String json) {
         runOnUiThread(() -> {
             try {
                 JSONObject o = new JSONObject(json);
+                if (o.has("cast")) {
+                    btnCast.setVisibility(o.optBoolean("cast") ? View.VISIBLE : View.GONE);
+                    return;
+                }
                 if (isLive()) {
                     JSONObject ch = channel();
                     if (ch != null && String.valueOf(ch.opt("id")).equals(String.valueOf(o.opt("id")))) {
@@ -625,7 +735,10 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (isFinishing()) sendClosed();
+        if (isFinishing()) {
+            handBack();
+            sendClosed();
+        }
         else if (player != null) {
             emitProgress(false);
             player.setPlayWhenReady(false);
@@ -637,11 +750,21 @@ public class PlayerActivity extends Activity {
         sendClosed();
         h.removeCallbacksAndMessages(null);
         if (PlayerSession.active == this) PlayerSession.active = null;
-        if (player != null) {
-            player.release();
-            player = null;
-        }
+        if (player != null && !handedBack) player.release();
+        player = null;
         super.onDestroy();
+    }
+
+    // TV canlı yayın: oynatıcı kapanmaz, önizleme aynı yerden sürdürür
+    private void handBack() {
+        if (!tv || !isLive() || player == null || handedBack || external) return;
+        int st = player.getPlaybackState();
+        JSONObject ch = channel();
+        if (ch == null || loadedIndex != index || (st != Player.STATE_READY && st != Player.STATE_BUFFERING)) return;
+        handedBack = true;
+        player.removeListener(playerListener);
+        view.setPlayer(null);
+        LivePlayer.giveBack(player, ch.optString("id"), urlIdx);
     }
 
     /* ---------- Kanal listesi ---------- */

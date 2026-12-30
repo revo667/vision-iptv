@@ -64,7 +64,7 @@ const Live = {
     const video = $('#ls-video', view);
     video.volume = Settings.volume;
     video.muted = Settings.muted;
-    this.engine = new StreamEngine(video);
+    this.engine = window.native?.preview ? new NativePreview(video, $('#ls', view)) : new StreamEngine(video);
     this.engine.onStatus = (s) => {
       $('#ls-loading', view).hidden = s !== 'loading';
       if (s === 'ready') { $('#ls', view).classList.remove('idle'); this.updatePresence(); }
@@ -175,6 +175,7 @@ const Live = {
     if (!Player.isOpen) Presence.clear();
     clearInterval(this.epgTimer);
     this.engine?.stop();
+    this.engine?.destroy?.();
     if (this.engine) Engines.all.delete(this.engine);
     this.engine = null;
     this.current = null;
@@ -359,7 +360,7 @@ const Live = {
   select(ch, { play = true, scroll = true } = {}) {
     if (!this.view) return;
     if (this.tv && play) {
-      this.engine.stop();
+      if (String(this.current?.id) !== String(ch.id)) this.engine.stop();
       $('.live-stage', this.view).scrollTop = 0;
     }
     this.current = ch;
@@ -393,7 +394,8 @@ const Live = {
     if (!Live.engine || Live.current !== ch || Player.isOpen || NativePlayer.session || (Live.tv && document.hidden)) return;
     const api = App.api;
     const urls = { hls: api.outputFormat === 'm3u8' ? api.liveUrl(ch.id, 'm3u8') : null, ts: api.liveUrl(ch.id, 'ts') };
-    Live.engine.load({ live: true, urls });
+    if (Live.engine instanceof NativePreview) Live.engine.load({ id: ch.id, urls: api.liveFormats.map((f) => api.liveUrl(ch.id, f)) });
+    else Live.engine.load({ live: true, urls });
   }, 250),
 
   updateFavBtn() {
@@ -482,7 +484,8 @@ const Live = {
 
   openFull() {
     if (!this.current || NativePlayer.session) return;
-    this.engine?.stop();
+    if (this.engine?.handOff) this.engine.handOff();
+    else this.engine?.stop();
     const list = this.filtered.some((c) => c.id === this.current.id) ? this.filtered : [this.current];
     Player.playLive(this.current, list);
   },

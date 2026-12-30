@@ -37,6 +37,12 @@
     copy: async (text) => A.copy(String(text)),
     openUrl: (url) => A.openUrl(url),
     play: (opts) => A.play(JSON.stringify(opts)),
+    // TV: canlı yayın önizlemesi tam ekranla aynı oynatıcıda (geçişte yeniden yükleme olmaz)
+    preview: info.tv && A.preview ? (o) => A.preview(JSON.stringify(o)) : null,
+    previewPlace: (o) => A.previewPlace(JSON.stringify(o)),
+    previewVolume: (v) => A.previewVolume(v),
+    previewStop: () => A.previewStop(),
+    playerCommand: (o) => A.playerCommand(JSON.stringify(o)),
     updatePlayer: (o) => A.updatePlayer(JSON.stringify(o)),
     showKeyboard: () => A.showKeyboard(),
     exit: () => A.exit(),

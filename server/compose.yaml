@@ -1,0 +1,19 @@
+name: vision
+services:
+  server:
+    build: .
+    image: vision-server
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Istanbul
+    ports:
+      - "127.0.0.1:8791:8791" # yalnızca bu makine; dışarıya Cloudflare Tunnel ile açılır
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+volumes:
+  data:

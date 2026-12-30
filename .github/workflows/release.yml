@@ -9,6 +9,8 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'tools/**'
+      - 'server/**'
+      - 'test/**'
   workflow_dispatch:
 
 permissions:

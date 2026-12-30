@@ -9,6 +9,7 @@ const Views = {
 
     const libRows = () => [
       { title: 'İzlemeye Devam Et', kind: 'continue', load: async () => Library.continueList() },
+      { title: 'Son İzlenenler', kind: 'recent', load: () => Views.recents() },
       { title: 'Listem', load: async () => Library.favList().filter((x) => x.type !== 'live').map(reg), more: () => App.go('mylist') },
     ];
     const libAnchor = h('<div class="lib-rows"></div>');
@@ -45,6 +46,17 @@ const Views = {
       if (i % 3 === 1 && lc[liveIdx]) createRow(rows, rowForCategory('live', lc[liveIdx++]));
     }
     if (!max && !lc.length) rows.insertAdjacentHTML('beforeend', emptyHtml('film', 'İçerik bulunamadı', 'Hesabında görüntülenecek film veya dizi yok.'));
+  },
+
+  // Yetişkin içerikler gizliyse son izlenenlerde de görünmesin
+  async recents() {
+    const list = Library.recentList();
+    if (!Settings.hideAdult) return list.map(reg);
+    const adult = {};
+    for (const type of new Set(list.map((x) => x.type))) {
+      adult[type] = new Set((await Catalog.categories(type)).filter((c) => c.adult).map((c) => c.id));
+    }
+    return list.filter((x) => !adult[x.type].has(String(x.cat)) && !ADULT_RE.test(x.name)).map(reg);
   },
 
   async catalogPage(view, type) {

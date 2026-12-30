@@ -102,6 +102,21 @@
             android:visibility="gone" />
 
         <TextView
+            android:id="@+id/btn_cast"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/btn_bg"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="TV\'de oynat"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btn_external"
             android:layout_width="wrap_content"
             android:layout_height="44dp"

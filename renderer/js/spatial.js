@@ -20,6 +20,7 @@ const Spatial = {
   // Şu an açık olan katman: diyalog > hesap menüsü > satır menüsü > detay > giriş > sayfa
   scope() {
     if (!$('#dialog').hidden) return $('#dialog-box');
+    if (!$('#cast-sheet').hidden) return $('#cast-sheet');
     if (!$('#account-menu').hidden) return $('#account');
     const rm = $$('.row-menu-list').find((l) => !l.hidden);
     if (rm) return rm;

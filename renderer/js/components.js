@@ -279,7 +279,7 @@ function createRow(container, opts) {
       if (!items || !items.length) { row.remove(); return; }
       items = items.slice(0, opts.limit || 40);
       const html = items.map((it) =>
-        opts.kind === 'continue' ? Card.continueCard(it) : opts.kind === 'channel' ? Card.channel(it) : Card.poster(it)
+        opts.kind === 'continue' ? Card.continueCard(it) : opts.kind === 'channel' || (opts.kind === 'recent' && it.type === 'live') ? Card.channel(it) : Card.poster(it)
       ).join('');
       track.innerHTML = html;
       updateArrows();
@@ -385,6 +385,8 @@ const Detail = {
       </div>`;
   },
 
+  castBtn() { return `<button class="round-btn cast-only" data-md="cast" title="TV'de oynat">${icon('cast')}</button>`; },
+
   favBtn(item) {
     const on = Library.isFav(item);
     return `<button class="round-btn ${on ? 'on' : ''}" data-md="fav" title="${on ? 'Listemden çıkar' : 'Listeme ekle'}">${icon(on ? 'check' : 'plus')}</button>`;
@@ -422,6 +424,9 @@ const Detail = {
       b.title = on ? 'Listemden çıkar' : 'Listeme ekle';
       toast(on ? 'Listene eklendi' : 'Listenden çıkarıldı');
     });
+    $('[data-md=cast]', dlg)?.addEventListener('click', async () => {
+      if (await Cast.pick()) $('[data-md=play]', dlg)?.click();
+    });
     $('[data-md=trailer]', dlg)?.addEventListener('click', (e) => {
       const url = `https://www.youtube.com/watch?v=${encodeURIComponent(e.currentTarget.dataset.yt)}`;
       if (window.native?.openUrl) window.native.openUrl(url);
@@ -453,6 +458,7 @@ const Detail = {
       <button class="btn btn-primary" data-md="play">${icon('play')}<span class="btn-label">${canResume ? 'Devam Et' : 'Oynat'}</span></button>
       ${canResume ? `<button class="btn btn-glass" data-md="restart">${icon('restart')}<span class="btn-label">Baştan başla</span></button>` : ''}
       ${this.favBtn(item)}
+      ${this.castBtn()}
       ${info.youtube_trailer ? `<button class="round-btn" data-md="trailer" data-yt="${esc(info.youtube_trailer)}" title="Fragman">${icon('youtube')}</button>` : ''}`;
 
     const dlg = $('#modal-dialog');
@@ -494,6 +500,7 @@ const Detail = {
     const actions = `
       <button class="btn btn-primary" data-md="play" ${cur ? '' : 'disabled'}>${icon('play')}<span class="btn-label">${playLabel}</span></button>
       ${this.favBtn(item)}
+      ${this.castBtn()}
       ${info.youtube_trailer ? `<button class="round-btn" data-md="trailer" data-yt="${esc(info.youtube_trailer)}" title="Fragman">${icon('youtube')}</button>` : ''}`;
 
     const dlg = $('#modal-dialog');
