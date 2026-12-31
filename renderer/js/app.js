@@ -24,10 +24,10 @@ const App = {
 
     document.addEventListener('player-closed', (e) => {
       Live.onPlayerClosed(e.detail);
-      if (this.route?.name === 'home') Views.refreshLibraryRows?.();
+      if (['home', 'movies', 'series'].includes(this.route?.name)) Views.refreshLibraryRows?.();
     });
     document.addEventListener('library-change', debounce(() => {
-      if (this.route?.name === 'home' && !Player.isOpen) Views.refreshLibraryRows?.();
+      if (['home', 'movies', 'series'].includes(this.route?.name) && !Player.isOpen) Views.refreshLibraryRows?.();
       if (this.route?.name === 'live' && Live.catId === 'recent') Live.selectCategory('recent', true);
     }, 400));
     $('#modal').addEventListener('click', (e) => {
@@ -120,7 +120,6 @@ const App = {
       this.profile = profile;
       this.fillLogin({ ...acc, profile });
       this.changing = false;
-      clearTimeout(Library.recentTimer);
       Items.clear();
       this.history = [];
       this.prevRoute = null;
@@ -161,7 +160,7 @@ const App = {
       if (days <= 7 && days >= 0) setTimeout(() => toast(`Aboneliğin ${days} gün içinde sona eriyor`, 5000), 1500);
     }
     if (Library.lastChannel() && (!NativePlayer.available || window.native.isTv)) {
-      this.go('live', { resume: true });
+      this.go('live');
     } else {
       this.go('home');
     }

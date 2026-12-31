@@ -34,7 +34,7 @@ test('kayıtlı kullanıcılar yeniden açılır, yalnızca etkin giriş eşitle
   assert.equal((await AccountStore.vision()).token, 'test');
 });
 
-test('her bölümün son 10 kaydı ayrı, tekrarlar ve gizli içerikler hariç', async () => {
+test('canlıda 15, film ve dizide 10, ana sayfada tüm kayıtlar, tekrarlar ve gizli içerikler hariç', async () => {
   const d = device();
   const views = catalog(d);
   for (const type of ['series', 'movie', 'live']) {
@@ -45,9 +45,12 @@ test('her bölümün son 10 kaydı ayrı, tekrarlar ve gizli içerikler hariç',
   }
   d.box.skew += 1000;
   d.Library.addRecent({ type: 'movie', id: 33, name: 'film' });
+  const home = await views.recents();
+  assert.equal(home.length, 87);
+  assert.equal(home[0].id, 33);
   for (const type of ['series', 'movie', 'live']) {
     const list = await views.recents(type);
-    assert.equal(new Set(list.map((x) => x.id)).size, 10);
+    assert.equal(new Set(list.map((x) => x.id)).size, type === 'live' ? 15 : 10);
     assert.equal(list[0].id, type === 'movie' ? 33 : 39);
     assert.ok(list.every((x) => x.type === type && x.id !== 40));
   }
@@ -69,4 +72,30 @@ test('son 50 ve yayın günleri, elle seçilen gün öncelikli', async () => {
   d.Store.set(d.Library.k('airDays'), { 'series:0': 4 });
   assert.equal((await views.collection('series', '0')).length, 0);
   assert.equal((await views.collection('series', '4'))[0].id, 0);
+});
+
+test('son kanal hemen kaydedilir ve tekrar açıldığında tek kez en üstte yer alır', async () => {
+  const d = device();
+  const views = catalog(d);
+  for (const id of [1, 2, 1]) {
+    d.box.skew += 1000;
+    d.Library.setLastChannel({ id, name: 'Kanal ' + id, cat: '1' });
+  }
+  assert.deepEqual((await views.recents('live')).map((x) => x.id), [1, 2]);
+  assert.equal((await views.recents())[0].id, 1);
+  d.Store.set(d.Library.k('lastChannel'), { id: 2, name: 'Kanal 2', cat: 'all' });
+  assert.deepEqual((await views.recents('live')).map((x) => x.id), [2, 1]);
+});
+
+test('günün önerisi güncel, görselli ve izlenmemiş içerikleri önceliklendirir', () => {
+  const d = device();
+  const views = catalog(d);
+  const today = new Date(2026, 11, 31);
+  const film = { type: 'movie', id: 1, name: 'Film', year: 2026, rating: 8, icon: 'a' };
+  const series = { ...film, type: 'series', year: 2015, rating: 9 };
+  const items = [film, series, { ...film, icon: '', rating: 10 }, { ...film, asSeries: true, rating: 10 }];
+  assert.equal(views.dailyPick(items, today), film);
+  d.Library.addRecent(film);
+  assert.equal(views.dailyPick(items, today), series);
+  assert.equal(views.dailyPick([], today), null);
 });

@@ -33,7 +33,7 @@ const Live = {
           <div class="live-screen idle" id="ls">
             <video id="ls-video" playsinline></video>
             <div class="ls-placeholder" id="ls-ph">
-              <div>${icon('tv')}<h3>Bir kanal seç</h3><p class="muted">Soldan kategori, ortadan kanal seçerek izlemeye başla.</p><div id="ls-last"></div></div>
+              <div>${icon('tv')}<h3>Bir kanal seç</h3><p class="muted">Soldan kategori, ortadan kanal seçerek izlemeye başla.</p></div>
             </div>
             <div class="ls-loading" id="ls-loading" hidden><div class="spinner"></div></div>
             <div class="ls-error" id="ls-error" hidden></div>
@@ -132,29 +132,19 @@ const Live = {
     this.buildCats();
     this.renderCats();
 
-    const last = Library.lastChannel();
-    const firstList = Library.chLists().find((l) => l.items.length);
-    const savedCat = this.cats.find((c) => String(c.id) === String(last?.cat));
-    const startCat = String(params.cat || savedCat?.id || (last ? 'all' : firstList ? `list:${firstList.id}` : cats[0]?.id || 'all'));
-    let loaded = await this.selectCategory(startCat);
-    const matchesLast = (c) => String(c.id) === String(last?.id);
-    // Kanal eski kategoriden veya favori listesinden taşınmış olabilir.
-    if (loaded && last && params.resume && startCat !== 'all' && !this.channels.some(matchesLast)) {
-      loaded = await this.selectCategory('all');
-    }
+    const loaded = await this.selectCategory(String(params.cat || 'recent'));
     if (this.view !== view) return;
-    if (loaded && last && !this.current) {
-      const index = this.channels.findIndex(matchesLast);
-      if (params.resume && index >= 0 && !this.touchNative) {
-        this.ensureRow(index);
-        this.select(this.channels[index]);
+    if (loaded && this.catId === 'recent' && !this.current) {
+      if (this.channels.length) {
+        this.select(this.channels[0], { play: !this.touchNative });
+        if (this.touchNative) this.openFull();
         if (this.tv) $('#ch-list .ch-item.active', view)?.focus({ preventScroll: true });
-      } else if (index >= 0) {
-        $('#ls-last', view).innerHTML = `<button class="btn btn-primary btn-sm" data-ls="resume-last">${icon('play')}<span class="btn-label">${esc(last.name)} izlemeye devam et</span></button>`;
-        this.markActive(last.id, true);
+      } else {
+        await this.selectCategory('all');
       }
     }
-
+    if (this.view !== view) return;
+    $('#cat-list .active', view)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     this.epgTimer = setInterval(() => this.renderNow(), 30000);
   },
 
@@ -192,7 +182,7 @@ const Live = {
   // Favori listeleri + "Tüm kanallar" + sağlayıcının kategorileri
   buildCats() {
     const lists = Library.chLists().map((l) => ({ id: `list:${l.id}`, listId: l.id, name: l.name, fav: true, count: l.items.length }));
-    this.cats = [{ id: 'recent', name: 'Son İzlenenler' }, ...lists, { id: 'all', name: 'Tüm kanallar' }, ...(this.liveCats || [])];
+    this.cats = [...lists, { id: 'all', name: 'Tüm kanallar' }, { id: 'recent', name: 'Son İzlenenler' }, ...(this.liveCats || [])];
   },
 
   renderCats() {
@@ -200,12 +190,11 @@ const Live = {
     const item = (c) => `<button class="cat-item ${c.fav ? 'fav' : ''} ${c.id === this.catId ? 'active' : ''}" data-cat="${esc(c.id)}">
         <span>${c.fav ? icon('star') + ' ' : ''}${esc(c.name)}</span>${c.fav ? `<small>${c.count}</small>` : ''}</button>`;
     const lists = this.cats.filter((c) => c.fav);
-    const rest = this.cats.filter((c) => c.id !== 'recent' && !c.fav && (!q || c.id === 'all' || normText(c.name).includes(q)));
+    const rest = this.cats.filter((c) => !c.fav && (!q || c.id === 'all' || normText(c.name).includes(q)));
     // Yeniden çizimde kumanda odağı kaybolmasın
     const ae = document.activeElement;
     const keep = ae && ae.closest?.('#cat-list') ? (ae.dataset.cat ? `[data-cat="${CSS.escape(ae.dataset.cat)}"]` : ae.dataset.act ? `[data-act="${ae.dataset.act}"]` : null) : null;
     $('#cat-list', this.view).innerHTML = `
-      ${item(this.cats[0])}
       <div class="cat-group">Favori listelerim</div>
       ${lists.map(item).join('')}
       <button class="cat-item new-list" data-act="new-list"><span>${icon('plus')} Yeni liste oluştur</span></button>
@@ -370,7 +359,7 @@ const Live = {
     }
     this.current = ch;
     this.markActive(ch.id, scroll);
-    if (play) Library.setLastChannel({ ...ch, cat: this.channels.includes(ch) ? this.catId : ch.cat });
+    if (play) Library.setLastChannel(ch);
     if (this.touchNative) this.paintNativeStage(ch);
     else $('#ls-ph', this.view).hidden = true;
     $('#ls-error', this.view).hidden = true;
@@ -461,14 +450,6 @@ const Live = {
         break;
       case 'full': this.openFull(); break;
       case 'retry': if (this.current) this.select(this.current); break;
-      case 'resume-last': {
-        const last = Library.lastChannel();
-        if (last) {
-          this.select(this.channels.find((c) => c.id === last.id) || reg(last), { play: !this.touchNative });
-          if (this.touchNative) this.openFull();
-        }
-        break;
-      }
       case 'external':
         if (this.current) {
           Player.getExternalPlayers().then(async (players) => {

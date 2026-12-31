@@ -297,7 +297,7 @@ function createRow(container, opts) {
 }
 
 /* ---------- Hero ---------- */
-async function renderHero(el, candidates) {
+async function renderHero(el, candidates, label = '') {
   const pool = candidates.filter((x) => x.icon || x.backdrop).slice(0, 40);
   if (!pool.length) { el.remove(); return; }
   // Rastgele, tercihen arka planı olan
@@ -325,7 +325,7 @@ async function renderHero(el, candidates) {
       ${bd ? imgTag(bd, '', 'loading="eager"', 'backdrop') : imgTag(pick.icon, 'bg', 'loading="eager"', 'poster') + imgTag(pick.icon, 'poster', 'loading="eager"', 'poster')}
     </div>
     <div class="hero-content">
-      <div class="hero-kicker"><b>V</b>${pick.type === 'series' ? 'Dizi' : 'Film'}</div>
+      <div class="hero-kicker"><b>V</b>${esc(label)}${pick.type === 'series' ? 'Dizi' : 'Film'}</div>
       <h1 class="hero-title">${esc(pick.name)}</h1>
       <div class="hero-meta">${meta.join('')}</div>
       ${plot ? `<p class="hero-plot">${esc(plot)}</p>` : ''}

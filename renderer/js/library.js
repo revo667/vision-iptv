@@ -235,13 +235,9 @@ const Library = {
   // ---- Canlı TV ----
   lastChannel() { return Store.get(this.k('lastChannel'), null); },
   setLastChannel(ch) {
-    Store.set(this.k('lastChannel'), ch);
-    // Kanallar arasında gezinirken her durak değil, 10 saniye izlenen kanal "son izlenen" olur
-    clearTimeout(this.recentTimer);
-    const scope = this.scope;
-    this.recentTimer = setTimeout(() => {
-      if (this.scope === scope) this.addRecent({ ...ch, type: 'live', cat: getItem('live', ch.id)?.cat ?? ch.cat });
-    }, 10000);
+    const item = { ...ch, type: 'live', cat: ch.cat ?? getItem('live', ch.id)?.cat };
+    Store.set(this.k('lastChannel'), item);
+    this.addRecent(item);
   },
 };
 

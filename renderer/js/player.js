@@ -830,7 +830,7 @@ const NativePlayer = {
       const ch = s.list[ev.index];
       if (ch && ch !== s.item) {
         s.item = ch;
-        Library.setLastChannel({ ...ch, cat: Library.lastChannel()?.cat ?? ch.cat });
+        Library.setLastChannel(ch);
         this.sendEpg(ch);
       }
     } else if (ev.ev === 'closed') {
